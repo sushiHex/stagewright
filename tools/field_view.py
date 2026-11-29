@@ -6,11 +6,15 @@ establish a matched result or run inference. Coordinate GPU use before execution
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, Vt
 import warp as wp
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from file_digest import file_sha256
 
 
 PRIVATE = Path(__file__).resolve().parents[1] / "build/private"
@@ -104,7 +108,7 @@ def build(cache: Path, mesh: Path, destination: Path):
 
     case_path = cache.with_suffix(".json")
     case_bytes = case_path.read_bytes()
-    hashes = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in (cache, mesh)}
+    hashes = {str(path): file_sha256(path) for path in (cache, mesh)}
     hashes[str(case_path)] = hashlib.sha256(case_bytes).hexdigest()
     case = json.loads(case_bytes)
     velocity = float(case["app_state"]["omni:rtwt:app_state:velocity"])
@@ -205,7 +209,7 @@ def build(cache: Path, mesh: Path, destination: Path):
     stage.GetRootLayer().customLayerData = {"stagewright:resultStatus": record["status"],
         "stagewright:cacheSha256": hashes[str(cache)], "stagewright:meshSha256": hashes[str(mesh)],
         "stagewright:provenanceGap": record["provenance_gap"]}
-    if any(hashlib.sha256(Path(path).read_bytes()).hexdigest() != digest for path, digest in hashes.items()):
+    if any(file_sha256(path) != digest for path, digest in hashes.items()):
         raise RuntimeError("A source changed during field processing")
     destination.mkdir(parents=True, exist_ok=False)
     if not stage.GetRootLayer().Export(str(destination / "reference.usdc")):

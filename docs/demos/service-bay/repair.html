@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Service bay | Rim exchange</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#142531;color:#f0f5f6;font:clamp(12px,2vw,16px)/1.4 ui-monospace,Consolas,monospace}main{max-width:960px;margin:auto}figure{position:relative;margin:0}video{width:100%;display:block}figcaption{position:absolute;top:3%;left:2%;background:#142531;color:white;padding:.2em .5em}a{color:#9fe9e2}footer{display:flex;align-items:center;justify-content:space-between;gap:1em;padding:.55em 2%}strong{display:block;font-variant-numeric:tabular-nums}svg{width:32%;max-width:210px;height:2.6em;overflow:visible}.used{color:#ffbd5b}.spare{color:#85e3e3}
+</style>
+<main><figure>
+<video controls muted playsinline preload="metadata" poster="exchange.png" src="exchange.mp4" aria-label="A twin-carrier rail exchanges a damaged fan rim sector. The probe repeats its scan."></video>
+<figcaption><a href="index.html">Inspection</a> / <a href="cartridge.html">Cutaway</a> / <span id="phase">Approach</span></figcaption>
+</figure>
+<footer aria-label="Peak offset from the original rim">
+<div class="used">Removed<strong id="before">Pending</strong></div>
+<svg viewBox="0 0 180 34" preserveAspectRatio="none" role="img" aria-label="Profile offset along the probe sweep. Amber shows the removed sector and cyan shows the replacement.">
+<path d="M0 31H180" stroke="#526571"/><polyline id="old" fill="none" stroke="#ffbd5b" stroke-width="2"/><polyline id="new" fill="none" stroke="#85e3e3" stroke-width="2"/>
+</svg>
+<div class="spare">Replacement<strong id="after">Pending</strong></div></footer></main>
+<script id="samples" type="application/json">[[0, 0, 0, 0, 0, 1, 30, 121, 236, 288, 235, 118, 26, 2, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]</script>
+<script src="playback.js"></script>
+<script>
+const profiles=JSON.parse(document.querySelector('#samples').textContent);
+const video=document.querySelector('video');
+const phases=[[0,'Approach'],[18,'Scan used sector'],[37,'Retract probe'],[53,'Withdraw sector'],[66,'Shift carriers'],[85,'Seat replacement'],[102,'Approach'],[120,'Scan replacement'],[139,'Repair checked']];
+function display(seconds){
+ const frame=Math.floor(seconds*16+.00001);
+ document.querySelector('#phase').textContent=phases.filter(([start])=>start<=frame).at(-1)[1];
+ for(const [i,start,value,line] of [[0,18,'before','old'],[1,120,'after','new']]){
+  const points=profiles[i].slice(0,Math.max(0,frame-start+1));
+  document.getElementById(value).textContent=points.length?Math.max(...points)+' mm':'Pending';
+  document.getElementById(line).setAttribute('points',points.map((v,k)=>(10*k)+','+(31-v/10)).join(' '));
+ }
+}
+followVideo(video,display);
+</script></html>

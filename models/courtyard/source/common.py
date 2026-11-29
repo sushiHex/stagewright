@@ -2,13 +2,12 @@
 from pathlib import Path
 import math
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade
+from pxr import Gf, Usd, UsdGeom, UsdShade
 
-from . import author as accepted
+from .geometry import define_mesh, preview_material, segment_frame
+from .site_assets import COLORS as SITE_COLORS, label_geometry
 
-ROOT = None
-FONT = accepted.FONT
-COLORS = dict(accepted.COLORS)
+COLORS = dict(SITE_COLORS)
 COLORS["glazing"] = ((0.22, 0.34, 0.39), 0.20, 0.12)
 CFG = {
     "west_hall": {"x_bounds": [-36.5, -28.5], "y_bounds": [-9.0, 18.0], "eave_z": 7.15},
@@ -20,13 +19,7 @@ CFG = {
 EXT = "/World/Expansion"
 
 
-def configure(output):
-    global ROOT
-    ROOT = Path(output).resolve()
-
-
 def fresh(path, default="World"):
-    path = ROOT / path
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         raise FileExistsError(f"Complete outputs are preserved: {path}")
@@ -45,24 +38,8 @@ class Builder:
         self.materials = materials
 
     def mat(self, name):
-        path = self.materials + "/" + name
-        mat = UsdShade.Material.Get(self.stage, path)
-        if mat:
-            return mat
-        color, roughness, metallic = COLORS[name]
-        mat = UsdShade.Material.Define(self.stage, path)
-        sh = UsdShade.Shader.Define(self.stage, path + "/Surface")
-        sh.CreateIdAttr("UsdPreviewSurface")
-        sh.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*color))
-        sh.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(roughness)
-        sh.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(metallic)
-        if name == "glazing":
-            sh.CreateInput("opacity", Sdf.ValueTypeNames.Float).Set(0.28)
-            sh.CreateInput("ior", Sdf.ValueTypeNames.Float).Set(1.45)
-        if name == "lamp":
-            sh.CreateInput("emissiveColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*color) * 0.6)
-        mat.CreateSurfaceOutput().ConnectToSource(sh.ConnectableAPI(), "surface")
-        return mat
+        return preview_material(self.stage, self.materials, name, COLORS,
+                                emission=.6 if name == "lamp" else 0, glazing=name == "glazing")
 
     def finish(self, prim, mat):
         UsdShade.MaterialBindingAPI.Apply(prim).Bind(self.mat(mat))
@@ -103,28 +80,15 @@ class Builder:
 
     def mesh(self, path, points, faces, mat="steel"):
         assert points and faces, path
-        g = UsdGeom.Mesh.Define(self.stage, path)
-        g.CreatePointsAttr([Gf.Vec3f(*p) for p in points])
-        g.CreateFaceVertexCountsAttr([len(f) for f in faces])
-        g.CreateFaceVertexIndicesAttr([i for f in faces for i in f])
-        g.CreateSubdivisionSchemeAttr("none")
-        g.CreateDoubleSidedAttr(True)
-        lo = [min(p[i] for p in points) for i in range(3)]
-        hi = [max(p[i] for p in points) for i in range(3)]
-        g.CreateExtentAttr([Gf.Vec3f(*lo), Gf.Vec3f(*hi)])
-        return self.finish(g.GetPrim(), mat)
+        return self.finish(define_mesh(self.stage, path, points, faces), mat)
 
     def beam(self, path, a, b, width=.12, depth=.16, mat="steel"):
-        a, b = Gf.Vec3d(*a), Gf.Vec3d(*b)
-        d = b - a
-        return self.box(path, (a+b)*.5, (width, depth, d.GetLength()), mat,
-                        Gf.Rotation(Gf.Vec3d(0, 0, 1), d.GetNormalized()))
+        center, length, rotation = segment_frame(a, b)
+        return self.box(path, center, (width, depth, length), mat, rotation)
 
     def tube(self, path, a, b, radius=.028, mat="silver"):
-        a, b = Gf.Vec3d(*a), Gf.Vec3d(*b)
-        d = b - a
-        return self.cylinder(path, (a+b)*.5, radius, d.GetLength(), mat,
-                             rotation=Gf.Rotation(Gf.Vec3d(0, 0, 1), d.GetNormalized()))
+        center, length, rotation = segment_frame(a, b)
+        return self.cylinder(path, center, radius, length, mat, rotation=rotation)
 
     def rail(self, path, a, b, height=1.1):
         a, b = Gf.Vec3d(*a), Gf.Vec3d(*b)
@@ -138,22 +102,7 @@ class Builder:
         self.beam(path+"/Toe", a+Gf.Vec3d(0,0,.09), b+Gf.Vec3d(0,0,.09), .08, .12, "graphite")
 
     def label(self, path, text, origin, height=.3, mat="white", plane="XZ"):
-        cell = height/7
-        points, faces = [], []
-        for ci, ch in enumerate(text.upper()):
-            for row, line in enumerate(FONT.get(ch, ["00000"]*7)):
-                for col, on in enumerate(line):
-                    if on != "1":
-                        continue
-                    k = len(points)
-                    u, v = (ci*6+col)*cell, (6-row)*cell
-                    for du, dv in ((0,0),(.88,0),(.88,.88),(0,.88)):
-                        xx, vv = u+du*cell, v+dv*cell
-                        if plane == "XY":
-                            points.append((origin[0]+xx, origin[1]+vv, origin[2]))
-                        else:
-                            points.append((origin[0]+xx, origin[1], origin[2]+vv))
-                    faces.append((k,k+1,k+2,k+3))
+        points, faces = label_geometry(text, origin, height, plane)
         p = self.mesh(path, points, faces, mat)
         p.SetCustomDataByKey("text", text)
         return p
@@ -169,8 +118,8 @@ class Builder:
         prim.SetCustomDataByKey("simulation", "Static architectural equipment only; no new physical evaluation.")
 
 
-def begin(number, slug, title, program):
-    stage = fresh(f"layers/{number:02}_{slug}.usda")
+def begin(output, number, slug, title, program):
+    stage = fresh(output / f"layers/{number:02}_{slug}.usda")
     b = Builder(stage)
     b.group(EXT)
     root = EXT + f"/Pass{number:02}"
@@ -182,13 +131,14 @@ def begin(number, slug, title, program):
     return stage, b, root
 
 
-def save_pass(stage, number, slug, title, change):
+def save_pass(stage, number, title, change):
     """Save the additive layer and compose the complete static state."""
     stage.GetRootLayer().Save()
     previous = "04_workshop.usda" if number == 5 else CFG["saves"][str(number-1)]
     filename = CFG["saves"][str(number)]
-    composed = fresh("saves/"+filename)
-    composed.GetRootLayer().subLayerPaths = [f"../layers/{number:02}_{slug}.usda", "./"+previous]
+    layer_path = Path(stage.GetRootLayer().realPath)
+    composed = fresh(layer_path.parent.parent / "saves" / filename)
+    composed.GetRootLayer().subLayerPaths = [f"../layers/{layer_path.name}", "./"+previous]
     composed.GetRootLayer().documentation = "COURTYARD / NORTH LIFT. Static additions. " + title
     composed.GetRootLayer().customLayerData = {
         "constructionPass": number,

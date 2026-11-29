@@ -6,7 +6,6 @@
 # QC spheres, cameras, a BasisCurves ghost of the flow domain, and one RenderProduct per camera.
 import argparse
 import math
-import os
 import re
 import sys
 from pathlib import Path
@@ -232,7 +231,9 @@ def ahmed_mesh():
 # ---------------------------------------------------------------------------------------------
 def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
     import usdex.core as ux
-    from pxr import Gf, Sdf, UsdGeom, UsdRender, Vt
+    from pxr import Gf, Sdf, UsdGeom, Vt
+    from render_product import color_product
+    from usd_output import asset_identifier
 
     # Gf.Rotation() leaves its axis undefined, which intermittently authors NaN matrices.
     IDENTITY_ROT = Gf.Rotation(Gf.Vec3d(0, 0, 1), 0)
@@ -240,10 +241,7 @@ def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
     destination = Path(destination).resolve()
     path = destination / "scenes" / SCENES[mode].name
     asset_path = destination / "assets" / "test_section.usda" if asset_path is None else Path(asset_path).resolve()
-    try:
-        asset = os.path.relpath(asset_path, path.parent).replace("\\", "/")
-    except ValueError:  # another drive: no relative form exists
-        asset = asset_path.as_posix()
+    asset = asset_identifier(asset_path, path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     stage = ux.createStage(str(path), "World", UsdGeom.Tokens.z, 0.01, "stagewright tools/build_present.py")
     stage.SetTimeCodesPerSecond(60)
@@ -392,15 +390,9 @@ def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
 
     render = ux.defineScope(stage, Sdf.Path("/Render")).GetPrim()
     for name, cpath in cam_paths.items():
-        prod = UsdRender.Product.Define(stage, render.GetPath().AppendChild(name))
-        prod.CreateCameraRel().SetTargets([cpath])
-        prod.CreateResolutionAttr(Gf.Vec2i(*RENDER["resolution"]))
-        var = UsdRender.Var.Define(stage, prod.GetPath().AppendChild("Color"))
-        var.CreateSourceNameAttr("LdrColor")
-        prod.CreateOrderedVarsRel().SetTargets([var.GetPath()])
+        prod, _ = color_product(stage, render.GetPath().AppendChild(name), cpath,
+                                RENDER["resolution"], RENDER["spp"])
         p = prod.GetPrim()
-        p.CreateAttribute("omni:rtx:rendermode", Sdf.ValueTypeNames.Token).Set("PathTracing")
-        p.CreateAttribute("omni:rtx:pt:samplesPerPixel", Sdf.ValueTypeNames.UInt).Set(RENDER["spp"])
         p.CreateAttribute("omni:rtx:pt:denoising:enabled", Sdf.ValueTypeNames.Bool).Set(True)
 
     ux.saveStage(stage, comment=f"Presentation root ({mode} to the environment). Generated; do not hand-edit.")

@@ -2,8 +2,8 @@
 from .common import begin, save_pass, CFG
 
 
-def build():
-    s,b,r=begin(6,"metrology","06 | East metrology and power hall",
+def build(output):
+    s,b,r=begin(output, 6,"metrology","06 | East metrology and power hall",
         "Inspect fabricated cassettes on two measurement beds, with independent power service and instrument preparation to the north.")
     x0,x1=CFG["east_hall"]["x_bounds"]
     b.box(r+"/Foundation",(32.5,4.5,-.12),(8,27,.26),"lightConcrete")
@@ -62,5 +62,5 @@ def build():
     b.label(r+"/Name","METROLOGY",(29.10,-9.25,5.10),.58)
     b.label(r+"/FloorID","E01",(30.4,-13.8,.03),.85,"graphite","XY")
     b.box(r+"/WestWalkLine",(29.2,3.7,.026),(.06,24.8,.018),"white")
-    save_pass(s,6,"metrology","East metrology and power hall",
+    save_pass(s,6,"East metrology and power hall",
         "A second 27 m hall balances the west workshop with two granite measurement beds, power cabinets, preparation benches and an elevated cable distribution spine.")

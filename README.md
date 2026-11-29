@@ -36,6 +36,20 @@ movies with synchronized indicators, from the first linkage to COURTYARD and the
 
 Construction studies retain the prompt, declared inputs and model settings with their
 results. Saved USD revisions show scene changes; recorded solver poses show motion.
+
+### From Blender back to USD
+
+![The courtyard wall becomes a three-duct service bay. Two fans are installed and the third sits on service rails.](docs/assets/blender-service-bay.gif)
+
+A local MCP adapter sends an authoring script to Blender. It replaces the courtyard wall with flanged ducts,
+fits two impellers, and places a third rotor under the service gantry. Blender publishes three USDZ revisions.
+RTX shows each from the same camera. A gantry extracts the cassette. A two-link robot scans the exposed rim and marks a dent in amber.
+[Watch the authored maintenance cycle](https://sushihex.github.io/stagewright/demos/service-bay/) or [watch the rim exchange](https://sushihex.github.io/stagewright/demos/service-bay/repair.html). [Explore the fan cutaway](https://sushihex.github.io/stagewright/demos/service-bay/cartridge.html) to inspect its five component groups.
+
+[![Exploded fan cartridge with repaired shroud, impeller, shaft, open bearing and finned housing.](docs/demos/service-bay/cartridge.png)](https://sushihex.github.io/stagewright/demos/service-bay/cartridge.html)
+
+[Blender workflow](docs/live-viewer.md#edit-a-scene-through-mcp) | [Authoring script](examples/blender/service_bay.py)
+
 The [live USD observer](docs/live-viewer.md) displays published revisions through RTX and WebRTC (Web Real-Time Communication).
 
 ## 100% NVIDIA across the core scene pipeline

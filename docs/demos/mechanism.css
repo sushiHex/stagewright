@@ -1,0 +1,27 @@
+nav{display:flex;justify-content:space-between;gap:16px;margin:0 0 18px;font:13px/1.5 Consolas,monospace}nav a{color:#8dc7e5}noscript{display:block;margin:12px 0;color:#d3dce1}
+:root{color-scheme:dark}*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:#10191e;color:#d3dce1;font:14px/1.6 Consolas,monospace}
+main{max-width:1600px;margin:24px auto;padding:0 24px}figure{margin:0}
+.picture{position:relative;aspect-ratio:16/9;background:#b0bac6}
+img,video{display:block;width:100%;height:100%;object-fit:contain}
+.overlay{position:absolute;top:20px;left:24px;color:#14232d;pointer-events:none;font-variant-numeric:tabular-nums}
+.provenance{position:absolute;top:20px;right:24px;text-align:right;color:#14232d;font-size:12px;pointer-events:none}
+.physics{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;font:13px Consolas,monospace;font-variant-numeric:tabular-nums;color:#14232d}
+.physics text{fill:currentColor}.physics .orange{fill:var(--motor-ink,#a85b1d)}
+.physics .vector-case{stroke:#14232d;stroke-width:10;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.physics .velocity-line{stroke:#69e6ff;stroke-width:5;fill:none;stroke-linecap:round}
+.physics .motor-line{stroke:#ffe475;stroke-width:5;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#label{font-size:16px;font-weight:600}#reading{font-size:13px;min-height:21px;margin-top:4px}
+.toolbar{display:flex;align-items:flex-start;gap:14px;margin:12px 0 4px}
+.passes{display:flex;flex:1;gap:7px;flex-wrap:wrap}.transport{display:flex;gap:8px}
+button{border:0;border-bottom:2px solid transparent;background:none;color:#9eafb9;cursor:pointer;font:inherit;padding:8px 13px}
+button[aria-pressed="true"]{border-color:#e6a15b;background:#25343d;color:#ffe0b8}
+button:hover{color:#fff}button:focus-visible,input:focus-visible{outline:1px solid #72bce0;outline-offset:2px}
+button svg{width:18px;height:18px;fill:currentColor;vertical-align:middle}
+.timeline{display:flex;align-items:center;min-height:30px}input{width:100%;margin:0;accent-color:#e6a15b;cursor:pointer}
+input:disabled{opacity:.3;cursor:default}.meta{color:#b9c7cf;font-size:12px}
+p{margin:12px 0}h1{font-size:16px;letter-spacing:.12em;margin:18px 0 8px}h2{font-size:14px;font-weight:400}
+details{margin:16px 0}summary{cursor:pointer}pre{white-space:pre-wrap;font:inherit;max-width:100ch}
+a{color:#8dc7e5}.path{overflow-wrap:anywhere}#status:empty{display:none}
+@media(max-width:700px){main{padding:0 10px;margin:10px auto}.toolbar{gap:6px}.passes{gap:4px}button{padding:6px 8px;font-size:12px}.overlay{top:10px;left:12px}#label{font-size:12px}#reading{font-size:10px}}
+html.embedded main{margin:0;padding:0;max-width:none}html.embedded main> :not(figure):not(.screen):not(#status){display:none}

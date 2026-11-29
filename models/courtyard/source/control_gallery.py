@@ -35,8 +35,8 @@ def stair(b,r,side,z):
         b.box(r+f"/MidPost{j}",(x,yn+.9,8*rise),(.14,.14,16*rise),"graphite")
 
 
-def build():
-    s,b,r=begin(7,"control_gallery","07 | North control gallery",
+def build(output):
+    s,b,r=begin(output, 7,"control_gallery","07 | North control gallery",
         "An elevated north route joins the two new halls, reaches the accepted service catwalk through its open east end, and supports a central control room.")
     z=CFG["north_gallery"]["deck_z"]
     b.box(r+"/Promenade/Deck",(0,24.25,z-.12),(66.4,2.4,.24),"graphite")
@@ -125,5 +125,5 @@ def build():
         b.tube(q+f"/Link{i}",a,c,.035,mat)
     for i,(text,zz,mat) in enumerate((("M01 INPUT",8.30,"orange"),("J02 ROOF",7.96,"blueLight"),("J03 WALL",7.62,"blueLight"))):
         b.label(q+f"/Legend{i}",text,(-.4,30.65,zz),.23,mat)
-    save_pass(s,7,"control_gallery","North gallery and control pavilion",
+    save_pass(s,7,"North gallery and control pavilion",
         "A 66.4 m elevated trussed promenade, two complete return stairs, an east catwalk connection and a glazed control pavilion unite both workshop halls.")

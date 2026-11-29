@@ -1,31 +1,21 @@
 """Assess frozen USD geometry against actual solver poses; no native physics or renderer."""
 import argparse
 import csv
-import hashlib
-import itertools
 import json
 import math
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Usd, UsdGeom, UsdPhysics
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from file_digest import file_sha256
+from usd_output import asset_identifier
+from model_measure import body_bounds, corner_array, joint_body_indices, load_recording, rectangle_union, rotations, world_anchors
 
 DECK = "/World/Mechanism/FrontLeafDeck"
 ROOF = "/World/Mechanism/RoofInput"
-
-
-def rotations(q):
-    q = q / np.linalg.norm(q, axis=-1, keepdims=True)
-    x, y, z, w = np.moveaxis(q, -1, 0)
-    return np.stack((1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w),
-                     2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w),
-                     2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)), axis=-1).reshape(q.shape[:-1]+(3, 3))
-
-
-def corners(lo, hi):
-    return np.array(list(itertools.product(*zip(lo, hi))), dtype=float)
 
 
 def rectangle_area(lo, hi, region_lo, region_hi):
@@ -38,16 +28,7 @@ def rectangle_area(lo, hi, region_lo, region_hi):
     # A bounding rectangle already covering the whole region makes the union trivial.
     if np.any(np.all(lo <= np.asarray(region_lo)+1e-9, axis=1) & np.all(hi >= np.asarray(region_hi)-1e-9, axis=1)):
         return float(np.prod(np.asarray(region_hi)-region_lo))
-    xs, ys = np.unique(np.r_[lo[:, 0], hi[:, 0]]), np.unique(np.r_[lo[:, 1], hi[:, 1]])
-    x0, x1 = np.searchsorted(xs, lo[:, 0]), np.searchsorted(xs, hi[:, 0])
-    y0, y1 = np.searchsorted(ys, lo[:, 1]), np.searchsorted(ys, hi[:, 1])
-    grid = np.zeros((len(xs), len(ys)), dtype=np.int32)
-    np.add.at(grid, (x0, y0), 1)
-    np.add.at(grid, (x1, y0), -1)
-    np.add.at(grid, (x0, y1), -1)
-    np.add.at(grid, (x1, y1), 1)
-    cover = grid.cumsum(0).cumsum(1)[:-1, :-1] > 0
-    return float(np.sum(cover * np.diff(xs)[:, None] * np.diff(ys)[None, :]))
+    return rectangle_union(lo, hi)
 
 
 def clearance(lo, hi, a, b, slab_axis, slab, axes, exclude=None):
@@ -59,56 +40,41 @@ def clearance(lo, hi, a, b, slab_axis, slab, axes, exclude=None):
 
 
 def geometry(stage, paths):
-    cache = UsdGeom.XformCache()
-    data, names, members = [], [], []
-    inverse = {p: cache.GetLocalToWorldTransform(stage.GetPrimAtPath(p)).GetInverse() for p in paths}
-    body_indices = {path: index for index, path in enumerate(paths)}
-    for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
-        if not prim.IsA(UsdGeom.Boundable):
-            continue
-        if UsdGeom.Imageable(prim).ComputeVisibility() == "invisible":
-            continue
+    def local_extent(prim):
         g = UsdGeom.Boundable(prim)
         extent = g.GetExtentAttr().Get()
         if extent is None or len(extent) != 2:
             extent = UsdGeom.Boundable.ComputeExtentFromPlugins(g, Usd.TimeCode.Default())
         if extent is None or len(extent) != 2:
             raise RuntimeError(f"No geometric extent: {prim.GetPath()}")
-        name = str(prim.GetPath())
-        member = next((body_indices[str(path)] for path in reversed(prim.GetPath().GetPrefixes())
-                       if str(path) in body_indices), -1)
-        m = cache.GetLocalToWorldTransform(prim)
-        if member >= 0:
-            m = m * inverse[paths[member]]
-        data.append(np.array([m.Transform(Gf.Vec3d(*p)) for p in corners(extent[0], extent[1])]))
+        return extent
+
+    data, names, members = [], [], []
+    indices = {path: i for i, path in enumerate(paths)}
+    for name, owner, corners in body_bounds(stage, paths, UsdGeom.Boundable, local_extent):
         names.append(name)
-        members.append(member)
-    return np.array(data), np.array(names), np.array(members)
+        members.append(indices.get(owner, -1))
+        data.append(corners)
+    return corner_array(data), np.array(names), np.array(members)
 
 
 def joint_errors(stage, paths, positions, rots):
     errors, axis_errors = {}, {}
-    n = len(positions)
+    indices = {path: i for i, path in enumerate(paths)}
     for p in stage.Traverse():
         if not p.IsA(UsdPhysics.Joint):
             continue
         j = UsdPhysics.Joint(p)
         axis_attr = p.GetAttribute("physics:axis")
         joint_axis = Gf.Vec3d.Axis("XYZ".index(axis_attr.Get()) if axis_attr else 0)
-        world, axes = [], []
-        for side in (0, 1):
-            rel = getattr(j, f"GetBody{side}Rel")().GetTargets()
-            local = np.array(getattr(j, f"GetLocalPos{side}Attr")().Get(), dtype=float)
+        axes = []
+        bodies = tuple(joint_body_indices(j, indices))
+        first, second = world_anchors(j, bodies, positions, rots)
+        for side, index in enumerate(bodies):
             quat = getattr(j, f"GetLocalRot{side}Attr")().Get()
             axis = np.array(Gf.Rotation(quat).TransformDir(joint_axis))
-            if not rel:
-                world.append(np.broadcast_to(local, (n, 3)))
-                axes.append(np.broadcast_to(axis, (n, 3)))
-            else:
-                idx = paths.index(str(rel[0]))
-                world.append(np.einsum("tij,j->ti", rots[:, idx], local)+positions[:, idx])
-                axes.append(np.einsum("tij,j->ti", rots[:, idx], axis))
-        errors[str(p.GetPath())] = np.linalg.norm(world[1]-world[0], axis=1)
+            axes.append(np.broadcast_to(axis, (len(positions), 3)) if index is None else np.einsum("tij,j->ti", rots[:, index], axis))
+        errors[str(p.GetPath())] = np.linalg.norm(second - first, axis=1)
         dot = np.clip((axes[0]*axes[1]).sum(axis=1), -1, 1)
         axis_errors[str(p.GetPath())] = np.degrees(np.arccos(dot))
     return errors, axis_errors
@@ -146,28 +112,15 @@ def compare_candidates(powered, control):
 def assess(result, out, design, control=False):
     p = json.loads(design.read_text())
     c = p["useful_operation"]
-    stage = Usd.Stage.Open(str(result / "input.usdz"))
-    if UsdGeom.GetStageMetersPerUnit(stage) != 1.0:
-        raise ValueError("The inspection hall must use metres")
-    record = json.loads((result / "recording/result.json").read_text())
-    digest = hashlib.sha256((result / "input.usdz").read_bytes()).hexdigest()
-    if digest != record["source_sha256"]:
-        raise ValueError("Frozen geometry does not match recording hash")
-    with np.load(result / "recording/poses.npz", allow_pickle=False) as npz:
-        paths = list(map(str, npz["paths"]))
-        poses, seconds = npz["poses"].copy(), npz["seconds"].copy()
+    stage, record, paths, poses, seconds = load_recording(result)
     # The evaluation covers the complete 20-second operation at the recorded tick rate.
     fps = record["fps"]
     if fps <= 0 or record["samples"] != 20 * fps or seconds.shape != (record["samples"],):
         raise ValueError("Expected the full 20-second hall recording")
     if not np.allclose(seconds, np.arange(1, len(seconds) + 1) / fps, rtol=0, atol=1e-8):
         raise ValueError("Recording timestamps do not match its tick rate")
-    if poses.shape != (len(seconds), 3, 7) or len(paths) != 3 or len(set(paths)) != 3:
-        raise ValueError("Expected one pose per hall body at each tick")
-    if record["quaternion_order"] != "xyzw" or not np.isfinite(poses).all():
-        raise ValueError("Invalid recorded poses")
-    if np.any(np.linalg.norm(poses[..., 3:], axis=-1) == 0):
-        raise ValueError("Invalid recorded poses")
+    if len(paths) != 3:
+        raise ValueError("Expected three recorded hall bodies")
     rots = rotations(poses[..., 3:])
     positions = poses[..., :3]
     di, ri = paths.index(DECK), paths.index(ROOF)
@@ -193,29 +146,37 @@ def assess(result, out, design, control=False):
     fr = cam.frustum
     view_projection = np.array(fr.ComputeViewMatrix()*fr.ComputeProjectionMatrix())
 
+    # Static geometry stays in world space. Each sample overwrites only moving bodies.
+    world = data.copy()
+    bodies = []
+    for index in range(len(paths)):
+        indices = np.flatnonzero(members == index)
+        bodies.append((indices, np.ascontiguousarray(data[:, indices])))
+    lo, hi = world.min(axis=0), world.max(axis=0)
+    moving_mask = members >= 0
+
     def spatial(pos, rotation):
-        world = data.copy()
-        for i in range(len(paths)):
-            mask = members == i
-            world[mask] = data[mask] @ rotation[i].T + pos[i]
-        lo, hi = world.min(axis=1), world.max(axis=1)
+        for index, (indices, local) in enumerate(bodies):
+            moved = local @ rotation[index].T + pos[index]
+            world[:, indices] = moved
+            lo[indices], hi[indices] = moved.min(axis=0), moved.max(axis=0)
         portal = clearance(lo, hi, [c["portal_x_m"][0], c["portal_z_m"][0]],
                            [c["portal_x_m"][1], c["portal_z_m"][1]], 1, c["portal_y_slab_m"], [0, 2])
         court = clearance(lo, hi, [c["court_x_m"][0], c["court_y_m"][0]],
                           [c["court_x_m"][1], c["court_y_m"][1]], 2, c["court_z_m"], [0, 1])
         deck_local = (world-pos[di]) @ rotation[di]
-        dlo, dhi = deck_local.min(axis=1), deck_local.max(axis=1)
+        dlo, dhi = deck_local.min(axis=0), deck_local.max(axis=0)
         slab = [p["deck_walking_face_local_y_m"]-c["deck_headroom_m"], p["deck_walking_face_local_y_m"]-.03]
         deck_clear = clearance(dlo, dhi, [c["deck_local_x_m"][0], c["deck_local_z_m"][0]],
                                [c["deck_local_x_m"][1], c["deck_local_z_m"][1]], 1, slab, [0, 2], floor)
         throat = clearance(dlo, dhi, [10.35, -.35], [12.05, .4], 1, slab, [0, 2], floor)
-        moving = world[members >= 0].reshape(-1, 3)
+        moving = world[:, moving_mask].reshape(-1, 3)
         clip = np.c_[moving, np.ones(len(moving))] @ view_projection
         ndc = clip[:, :3] / clip[:, 3, None]
         camera_inside = bool(np.all(clip[:, 3] > 0) and np.all(np.abs(ndc) <= 1))
         return dict(portal_clear_fraction=portal, overhead_open_fraction=court,
                     deck_headroom_clear_fraction=deck_clear, access_clear_fraction=throat,
-                    mechanism_inside_wide_frustum=camera_inside), world
+                    mechanism_inside_wide_frustum=camera_inside)
 
     cache = UsdGeom.XformCache()
     init_p, init_r = [], []
@@ -223,11 +184,11 @@ def assess(result, out, design, control=False):
         m = cache.GetLocalToWorldTransform(stage.GetPrimAtPath(path))
         init_p.append(np.array(m.ExtractTranslation()))
         init_r.append(np.array(m.ExtractRotationMatrix()).T)
-    initial, _ = spatial(np.array(init_p), np.array(init_r))
+    initial = spatial(np.array(init_p), np.array(init_r))
     rows = []
     # Full recorded trace: every sample, not an interpolation or ideal kinematic trajectory.
     for i, t in enumerate(seconds):
-        row, _ = spatial(positions[i], rots[i])
+        row = spatial(positions[i], rots[i])
         row.update(seconds=float(t), deck_tilt_deg=float(tilt[i]),
                    deck_patch_min_z_m=float(patch_world[i, :, 2].min()),
                    deck_patch_max_z_m=float(patch_world[i, :, 2].max()),
@@ -254,11 +215,9 @@ def assess(result, out, design, control=False):
         "deck_stationary_hold": maximum("deck_corner_travel_from_hold_start_m") <= c["max_deck_hold_corner_travel_m"],
     }
     # Attribution at the final recorded sample, using conservative boxes.
-    _, end_world = spatial(positions[-1], rots[-1])
-    elo, ehi = end_world.min(1), end_world.max(1)
-    obstruct = (ehi[:, 2] > c["court_z_m"][0]) & (elo[:, 2] < c["court_z_m"][1])
+    obstruct = (hi[:, 2] > c["court_z_m"][0]) & (lo[:, 2] < c["court_z_m"][1])
     obstructions = []
-    for n, a, b in zip(names[obstruct], elo[obstruct], ehi[obstruct]):
+    for n, a, b in zip(names[obstruct], lo[obstruct], hi[obstruct]):
         area = rectangle_area(a[None, :2], b[None, :2], [c["court_x_m"][0], c["court_y_m"][0]],
                               [c["court_x_m"][1], c["court_y_m"][1]])
         if area > .01:
@@ -277,8 +236,8 @@ def assess(result, out, design, control=False):
             "deck_does_not_deploy": not checks["deck_level"] and not checks["deck_height"],
         }
     report = {
-        "result_directory": str(result), "frozen_input_sha256": digest,
-        "poses_sha256": hashlib.sha256((result / "recording/poses.npz").read_bytes()).hexdigest(),
+        "result_directory": str(result), "frozen_input_sha256": record["source_sha256"],
+        "poses_sha256": file_sha256(result / "recording/poses.npz"),
         "design_revision": p.get("revision"), "useful_operation": c,
         "samples": len(rows), "seconds": [float(seconds[0]), float(seconds[-1])],
         "hold_samples": len(final), "hold_seconds": [float(seconds[hold_start]), float(seconds[-1])],
@@ -306,8 +265,7 @@ def assess(result, out, design, control=False):
     # Actual recorded poses presented as inspectable static USD stages, explicitly labelled.
     for index, slug in ((0, "first_recorded"), (int(np.argmin(abs(seconds - 10))), "ten_seconds"), (-1, "last_recorded")):
         snap = Usd.Stage.CreateNew(str(out / (slug+".usda")))
-        import os
-        snap.GetRootLayer().subLayerPaths = [os.path.relpath(result / "input.usdz", out).replace("\\", "/")]
+        snap.GetRootLayer().subLayerPaths = [asset_identifier(result / "input.usdz", out)]
         for key in ("defaultPrim", "upAxis", "metersPerUnit", "kilogramsPerUnit"):
             snap.SetMetadata(key, stage.GetMetadata(key))
         snap.GetRootLayer().documentation = f"Actual solver pose at {seconds[index]:.9f} s; static inspection snapshot, not an independent simulation."

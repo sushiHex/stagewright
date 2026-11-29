@@ -2,8 +2,8 @@
 from .common import begin, save_pass
 
 
-def build():
-    s,b,r=begin(8,"logistics","08 | Materials loop and handling yards",
+def build(output):
+    s,b,r=begin(output, 8,"logistics","08 | Materials loop and handling yards",
         "Receive material under the west gantry, fabricate and inspect it in the side halls, then stage stock in the north racks and service equipment in the east supply yard.")
     # The new apron follows the footprint of the original terrain. It leaves
     # the proving court and its existing vehicle approach unobstructed.
@@ -96,5 +96,5 @@ def build():
             for j in range(4):
                 b.box(p+f"/Sections{i}_{j}",(x-1.15+j*.76,27.0,.52),(.45,1.2,.45),"silver")
             b.box(p+f"/LocationLine{i}",(x,26.1,.027),(3.5,.06,.015),"white")
-    save_pass(s,8,"logistics","Materials loop and handling yards",
+    save_pass(s,8,"Materials loop and handling yards",
         "A west overhead handling gantry, an east cable and supply canopy, two rear stock arcades and a connected southern delivery apron complete the fabrication-to-inspection materials route.")

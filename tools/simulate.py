@@ -4,7 +4,6 @@ Use the isolated physics Python. Bundle input and export recordings with
 physics_usd.py in the author environment. This process never imports pxr or a renderer.
 """
 import argparse
-import hashlib
 import importlib.metadata
 import json
 from pathlib import Path
@@ -12,6 +11,7 @@ import sys
 
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from file_digest import file_sha256
 from gpu_work import GpuPacer
 
 
@@ -55,7 +55,7 @@ def simulate(scene_file, output, steps, fps):
     physics = None
     attached = False
     samples, paths, devices = [], None, set()
-    source_hash = hashlib.sha256(scene_file.read_bytes()).hexdigest()
+    source_hash = file_sha256(scene_file)
     try:
         ovstage.population.open_usd(stage, str(scene_file), ordinal=1,
                                    domains=ovstage.PopulationDomain.ALL)
@@ -91,7 +91,7 @@ def simulate(scene_file, output, steps, fps):
                     physics.destroy()
         finally:
             stage.destroy()
-    if hashlib.sha256(scene_file.read_bytes()).hexdigest() != source_hash:
+    if file_sha256(scene_file) != source_hash:
         raise RuntimeError("Input scene changed during execution")
     np.savez(output / "poses.npz", paths=np.array(paths), poses=np.array(samples),
              seconds=np.arange(1, steps + 1, dtype=float) / fps)

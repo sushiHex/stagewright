@@ -7,7 +7,8 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdRender, UsdShade
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from physics_usd import export_new_layer
+from usd_output import export_new_layer
+from render_product import color_product
 
 
 def prepare(source: Path, destination: Path, width=960, height=540, spp=16):
@@ -69,17 +70,10 @@ def prepare(source: Path, destination: Path, width=960, height=540, spp=16):
         camera.AddTransformOp().Set(Gf.Matrix4d().SetLookAt(eye, center, up).GetInverse())
         camera_path = camera.GetPath()
 
-    product = UsdRender.Product.Define(stage, "/StagewrightView/Render")
-    product.CreateResolutionAttr(Gf.Vec2i(width, height))
-    product.CreateCameraRel().SetTargets([camera_path])
+    product, color = color_product(stage, "/StagewrightView/Render", camera_path, (width, height), spp)
     prim = product.GetPrim()
     prim.CreateAttribute("deviceIds", Sdf.ValueTypeNames.UIntArray).Set([0])
-    prim.CreateAttribute("omni:rtx:rendermode", Sdf.ValueTypeNames.Token).Set("PathTracing")
-    prim.CreateAttribute("omni:rtx:pt:samplesPerPixel", Sdf.ValueTypeNames.UInt).Set(spp)
     prim.CreateAttribute("omni:rtx:pt:samplesPerIteration", Sdf.ValueTypeNames.Int).Set(math.gcd(spp, 4))
-
-    color = UsdRender.Var.Define(stage, f"{product.GetPath()}/Color")
-    color.CreateSourceNameAttr("LdrColor")
     color_aov = color.GetPrim().CreateAttribute("omni:rtx:aov", Sdf.ValueTypeNames.Opaque)
     bgra = UsdRender.Var.Define(stage, f"{product.GetPath()}/BGRA")
     bgra.CreateSourceNameAttr("BgraColor")

@@ -1,9 +1,9 @@
 """Encode packed RGB frames with NVENC and mux MP4 through PyNvVideoCodec."""
 from pathlib import Path
-from collections import deque
-from tempfile import NamedTemporaryFile, TemporaryFile
+from tempfile import TemporaryFile
 
 from gpu_work import GpuPacer
+from output_files import replacement
 
 
 def encode_mp4(paths, destination, fps, *, keyframe_interval=None):
@@ -27,10 +27,43 @@ def _read_frames(paths, first, codec):
         yield from zip(batch, images)
 
 
+def _packets(paths, first, codec, encoder, gpu):
+    from video_pixels import to_nv12
+
+    for path, rgb in _read_frames(paths, first, codec):
+        if rgb.shape != (*first.shape[:2], 3):
+            raise ValueError(f"Frame dimensions differ: {path}")
+        with gpu.batch():
+            packets = encoder.Encode(to_nv12(rgb))
+        for packet in packets:
+            yield packet["data"], packet["picture_type"]
+    with gpu.batch():
+        packets = encoder.EndEncode()
+    for packet in packets:
+        yield packet["data"], packet["picture_type"]
+
+
+def _repeat_keyframes(paths, unique_paths, packets):
+    """Spool one independent packet per image, then emit them in playback order."""
+    with TemporaryFile() as store:
+        locations = {}
+        for path, (data, kind) in zip(unique_paths, packets, strict=True):
+            if kind != 3:
+                raise RuntimeError("Expected an IDR packet for each independent frame")
+            locations[path] = store.tell(), len(data)
+            store.write(data)
+        for path in paths:
+            offset, size = locations[path]
+            store.seek(offset)
+            data = store.read(size)
+            if len(data) != size:
+                raise RuntimeError("Incomplete temporary packet read")
+            yield data, 3
+
+
 def _encode_mp4(paths, destination, fps, codec, *, keyframe_interval=None):
     gpu = GpuPacer()
     import PyNvVideoCodec as nvc
-    from video_pixels import to_nv12
     paths = list(paths)
     if not paths:
         raise ValueError("No frames to encode")
@@ -52,73 +85,23 @@ def _encode_mp4(paths, destination, fps, codec, *, keyframe_interval=None):
     encoder = nvc.CreateEncoder(w, h, "NV12", True, codec="h264", preset="P7",
                                 fps=fps, rc="constqp", constqp=18, bf=0, **keyframes)
     ticks = 90000 // fps
-    packet_count = 0
-
-    def mux(packets):
-        nonlocal packet_count
-        for packet in packets:
-            # B-frames are disabled, so presentation and decode order coincide.
-            if packet["picture_type"] == 1:
-                raise RuntimeError("Unexpected B-frame in sequential MP4 encoder")
-            stamp = packet_count * ticks
-            if not muxer.Mux(packet["data"], stamp, stamp, ticks, 0,
-                             int(packet["picture_type"] in (2, 3))):
-                raise RuntimeError("MP4 mux failed")
-            packet_count += 1
-
-    with NamedTemporaryFile(dir=destination.parent, suffix=".partial.mp4", delete=False) as staging:
-        temporary = Path(staging.name)
-    try:
+    with replacement(destination, suffix=".mp4") as temporary:
         muxer = nvc.FFmpegMuxer(str(temporary), nvc.MEDIA_FORMAT.MP4, "h264", w, h,
                                 fps, 1, 1, 90000, encoder.GetSequenceParams())
-        unique_paths = list(dict.fromkeys(paths)) if keyframe_interval == 1 else paths
-        if len(unique_paths) < len(paths):
-            # Reuse independent frames without keeping decoded images in memory.
-            pending_paths = deque()
-            packet_locations = {}
-            with TemporaryFile() as packet_store:
-                def collect(packets):
-                    for packet in packets:
-                        if not pending_paths or packet["picture_type"] != 3:
-                            raise RuntimeError("Expected an IDR packet for a pending frame")
-                        path = pending_paths.popleft()
-                        data = packet["data"]
-                        packet_locations[path] = (packet_store.tell(), len(data))
-                        packet_store.write(data)
-                for path, rgb in _read_frames(unique_paths, first, codec):
-                    if rgb.shape != (h, w, 3):
-                        raise ValueError(f"Frame dimensions differ: {path}")
-                    pending_paths.append(path)
-                    with gpu.batch():
-                        collect(encoder.Encode(to_nv12(rgb)))
-                with gpu.batch():
-                    collect(encoder.EndEncode())
-                if pending_paths or len(packet_locations) != len(unique_paths):
-                    raise RuntimeError("Encoder drain did not supply every unique frame")
-                for path in paths:
-                    offset, size = packet_locations[path]
-                    packet_store.seek(offset)
-                    data = packet_store.read(size)
-                    if len(data) != size:
-                        raise RuntimeError("Incomplete temporary packet read")
-                    mux([{"data": data, "picture_type": 3}])
-        else:
-            for path, rgb in _read_frames(paths, first, codec):
-                if rgb.shape != (h, w, 3):
-                    raise ValueError(f"Frame dimensions differ: {path}")
-                with gpu.batch():
-                    mux(encoder.Encode(to_nv12(rgb)))
-            with gpu.batch():
-                mux(encoder.EndEncode())
-        if packet_count != len(paths):
-            raise RuntimeError(f"Encoded {packet_count} packets for {len(paths)} frames")
-        muxer.Finalize()
-        # The package closes its buffered output in the muxer destructor.
-        del muxer
-        temporary.replace(destination)
-    except BaseException:
-        if "muxer" in locals():
+        try:
+            unique_paths = list(dict.fromkeys(paths)) if keyframe_interval == 1 else paths
+            packets = _packets(unique_paths, first, codec, encoder, gpu)
+            if len(unique_paths) < len(paths):
+                packets = _repeat_keyframes(paths, unique_paths, packets)
+            for index, (data, kind) in zip(range(len(paths)), packets, strict=True):
+                # B-frames are disabled, so presentation and decode order coincide.
+                if kind == 1:
+                    raise RuntimeError("Unexpected B-frame in sequential MP4 encoder")
+                stamp = index * ticks
+                if not muxer.Mux(data, stamp, stamp, ticks, 0, int(kind in (2, 3))):
+                    raise RuntimeError("MP4 mux failed")
+            muxer.Finalize()
+        finally:
+            # The native muxer releases its file in its destructor.
             del muxer
-        temporary.unlink(missing_ok=True)
-        raise
     return destination

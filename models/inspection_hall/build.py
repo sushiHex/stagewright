@@ -5,11 +5,13 @@ import math
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "source"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import usdex.core as core
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdLux
-from geometry import (courtyard, install_adapter, stage_at, box, cylinder, beam,
-                      xform, label, rail, pin, deck_rail, transform)
+from models.mechanism import angular_drive, configure_body, disable_drive, physics_scene
+from models.courtyard.source.site_assets import SiteAssets
+from models.inspection_hall.source import geometry
+from models.inspection_hall.source.geometry import stage_at, box, cylinder, beam, xform, deck_rail, transform
 
 SOURCE = Path(__file__).resolve().parent / "source"
 P = json.loads((SOURCE / "design.json").read_text())
@@ -24,7 +26,7 @@ def compose(path, layers, description):
     return stage
 
 
-def static_hall(output):
+def static_hall(output, assets):
     stage = stage_at(output / "layers/02_static_hall.usda")
     roof_z = P["roof_hinge"][2]
     root = "/World/StaticHall"
@@ -51,7 +53,7 @@ def static_hall(output):
         # Fixed second-level gallery: 2.2 m wide, with a 1.8 m access throat at its south end.
         gx = side*11.3
         box(stage, root+f"/{s}/GalleryFloor", (gx, -.075, 3.86), (2.2, 17.75, .20), "teal")
-        rail(stage, root+f"/{s}/InnerRail", (side*10.2, -8.94, 3.96), (side*10.2, 8.7, 3.96))
+        assets.railing(stage, root+f"/{s}/InnerRail", (side*10.2, -8.94, 3.96), (side*10.2, 8.7, 3.96))
         for j in range(5):
             y = -8.2+j*4.2
             beam(stage, root+f"/{s}/GalleryBracket{j}", (x, y, 2.6), (side*10.3, y, 3.75), .12, .20, "steel")
@@ -67,17 +69,17 @@ def static_hall(output):
         box(stage, root+f"/North/Window{i}", (x, 9.1, roof_z-2.2), (2.65, .04, 2.9), "glass")
         box(stage, root+f"/North/Rib{i}", (x, 9.02, (roof_z-.5)/2), (.10, .14, roof_z-.5), "blue")
     box(stage, root+"/North/Gallery", (0, 8.05, 3.86), (22.6, 1.6, .20), "teal")
-    rail(stage, root+"/North/GalleryRail", (-10.2, 7.25, 3.96), (10.2, 7.25, 3.96))
+    assets.railing(stage, root+"/North/GalleryRail", (-10.2, 7.25, 3.96), (10.2, 7.25, 3.96))
     # A continuous 22-riser stair and landing enter the east gallery through its open screen bay.
     for i in range(22):
         y, z = -.5+i*.29, (i+1)*.18
         box(stage, root+f"/Stair/Tread{i:02}", (14.0, y, z-.04), (1.6, .30, .08), "silver")
     for x in (13.23, 14.77):
         beam(stage, root+f"/Stair/Stringer{int(x*100)}", (x, -.65, .05), (x, 5.7, 3.86), .12, .18, "graphite")
-        rail(stage, root+f"/Stair/Handrail{int(x*100)}", (x, -.5, .18), (x, 5.59, 3.96))
+        assets.railing(stage, root+f"/Stair/Handrail{int(x*100)}", (x, -.5, .18), (x, 5.59, 3.96))
     box(stage, root+"/Stair/Landing", (13.5, 6.6, 3.86), (2.8, 1.8, .20), "teal")
-    rail(stage, root+"/Stair/OuterRail", (14.9, 5.7, 3.96), (14.9, 7.5, 3.96))
-    rail(stage, root+"/Stair/EndRail", (12.5, 7.5, 3.96), (14.9, 7.5, 3.96))
+    assets.railing(stage, root+"/Stair/OuterRail", (14.9, 5.7, 3.96), (14.9, 7.5, 3.96))
+    assets.railing(stage, root+"/Stair/EndRail", (12.5, 7.5, 3.96), (14.9, 7.5, 3.96))
     # Display equipment and vehicles have no rigid-body APIs.
     d = "/World/Display"
     xform(stage, d).SetCustomDataByKey("role", "Static inspection exhibit; not solver bodies or load tests")
@@ -87,17 +89,17 @@ def static_hall(output):
         p.SetInstanceable(True)
         for side in (-1, 1):
             box(stage, d+f"/Bay{i}/Track{side+1}", (x+side*1.5, -3.8, .04), (.12, 7.0, .02), "teal")
-        label(stage, d+f"/Bay{i}/ID", f"INSPECT 0{i+1}", (x-2.5, -7.6, .06), .5, "white", "XY")
+        assets.label(stage, d+f"/Bay{i}/ID", f"INSPECT 0{i+1}", (x-2.5, -7.6, .06), .5, "white", "XY")
         box(stage, d+f"/Console{i}/Stand", (x+2.4, 2.0, .6), (.7, .6, 1.2), "graphite")
         box(stage, d+f"/Console{i}/Screen", (x+2.4, 1.67, 1.35), (.8, .06, .55), "glass")
-    label(stage, root+"/North/Title", "INSPECTION HALL", (-8.4, 9.0, roof_z-1.45), .85, "white")
-    label(stage, root+"/East/LevelID", "LEVEL 02", (10.3, -8.98, 3.45), .24, "teal")
+    assets.label(stage, root+"/North/Title", "INSPECTION HALL", (-8.4, 9.0, roof_z-1.45), .85, "white")
+    assets.label(stage, root+"/East/LevelID", "LEVEL 02", (10.3, -8.98, 3.45), .24, "teal")
     # Visible stationary motor housing: the only drive lives on the rear roof hinge.
     cylinder(stage, root+"/M01/Stator", (18.0, 9.0, roof_z), .6, 1.6, "graphite", "X")
     for i in range(10):
         cylinder(stage, root+f"/M01/Fin{i}", (17.3+i*.15, 9, roof_z), .65, .04, "silver", "X")
     box(stage, root+"/M01/Support", (18.0, 9.0, (roof_z-.2)/2), (1.1, 1.4, roof_z-.2), "concrete")
-    label(stage, root+"/M01/ID", "M01", (17.6, 8.28, roof_z-1.3), .4, "orange")
+    assets.label(stage, root+"/M01/ID", "M01", (17.6, 8.28, roof_z-1.3), .4, "orange")
     # Same fixed wide camera in closed scene and replay. No render is performed.
     camera = Gf.Camera()
     camera.transform = Gf.Matrix4d().SetLookAt(Gf.Vec3d(55, -68, 43), Gf.Vec3d(0, -1, 9), Gf.Vec3d(0, 0, 1)).GetInverse()
@@ -111,23 +113,7 @@ def static_hall(output):
 def body(stage, name, pos, dims, com):
     path = "/World/Mechanism/" + name
     p = xform(stage, path, pos)
-    rb = UsdPhysics.RigidBodyAPI.Apply(p)
-    rb.CreateRigidBodyEnabledAttr(True)
-    rb.CreateKinematicEnabledAttr(False)
-    mass = P["masses_kg"][name]
-    ma = UsdPhysics.MassAPI.Apply(p)
-    ma.CreateMassAttr(mass)
-    ma.CreateCenterOfMassAttr(Gf.Vec3f(*com))
-    x, y, z = dims
-    ma.CreateDiagonalInertiaAttr(Gf.Vec3f(mass*(y*y+z*z)/12, mass*(x*x+z*z)/12, mass*(x*x+y*y)/12))
-    ma.CreatePrincipalAxesAttr(Gf.Quatf(1))
-    p.AddAppliedSchema("PhysxRigidBodyAPI")
-    for key, value, kind in (("solverPositionIterationCount", 64, Sdf.ValueTypeNames.Int),
-                              ("solverVelocityIterationCount", 8, Sdf.ValueTypeNames.Int),
-                              ("linearDamping", .03, Sdf.ValueTypeNames.Float),
-                              ("angularDamping", .03, Sdf.ValueTypeNames.Float),
-                              ("sleepThreshold", 0.0, Sdf.ValueTypeNames.Float)):
-        p.CreateAttribute("physxRigidBody:"+key, kind, custom=False).Set(value)
+    configure_body(p, P["masses_kg"][name], dims, com)
     p.SetCustomDataByKey("role", "Motor input" if name == "RoofInput" else "Passive constrained body")
     return path
 
@@ -149,16 +135,9 @@ def hinge(stage, name, b0, b1, world_pos, limits=None):
     return joint
 
 
-def mechanism(output):
+def mechanism(output, assets):
     stage = stage_at(output / "layers/03_mechanism.usda")
-    scene = UsdPhysics.Scene.Define(stage, "/World/PhysicsScene")
-    scene.CreateGravityDirectionAttr(Gf.Vec3f(0, 0, -1))
-    scene.CreateGravityMagnitudeAttr(P["gravity_m_s2"])
-    scene.GetPrim().AddAppliedSchema("PhysxSceneAPI")
-    for key, value, kind in (("solverType", "TGS", Sdf.ValueTypeNames.Token),
-                              ("enableGPUDynamics", True, Sdf.ValueTypeNames.Bool),
-                              ("timeStepsPerSecond", 120, Sdf.ValueTypeNames.UInt)):
-        scene.GetPrim().CreateAttribute("physxScene:"+key, kind, custom=False).Set(value)
+    physics_scene(stage, P["gravity_m_s2"], 120)
     roof_z = P["roof_hinge"][2]
     deck_z = P["deck_hinge"][2]
     dz = roof_z-deck_z
@@ -179,12 +158,12 @@ def mechanism(output):
     for j in range(7):
         y = -j*3
         box(stage, roof+f"/RoofRib{j}", (0, y, -.08), (24.4, .16, .38), "blue")
-    label(stage, roof+"/Title", "COURTYARD / INSPECTION", (-10.4, -18.15, -.65), .68, "white")
+    assets.label(stage, roof+"/Title", "COURTYARD / INSPECTION", (-10.4, -18.15, -.65), .68, "white")
     cylinder(stage, roof+"/TorqueShaft", (0, 0, 0), .22, 34.7, "orange", "X", True)
     for side in (-1, 1):
         x = side*P["side_arm_x_m"]
         box(stage, roof+f"/Crank{side+1}", (x, -length/2, 0), (.32, length, .45), "orange", collision=True)
-        pin(stage, roof+f"/CrankPin{side+1}", (x, -length, 0), .22, .8)
+        assets.pin(stage, roof+f"/CrankPin{side+1}", (x, -length, 0), .22, .8)
         beam(stage, roof+f"/Outrigger{side+1}", (side*12.0, -2, 0), (x, 0, 0), .24, .24, "orange")
     cylinder(stage, roof+"/M01Disc", (17.1, 0, 0), .82, .22, "orange", "X")
     # The lower south facade becomes a teal inspection floor. Surface normal is local -Y.
@@ -197,11 +176,11 @@ def mechanism(output):
     box(stage, deck+"/FreeEdgeBeam", (0, .09, -3.5), (24.6, .18, .22), "teal")
     for side in (-1, 1):
         box(stage, deck+f"/BellCrank{side+1}", (side*16, -length/2, 0), (.32, length, .45), "orange", collision=True)
-        pin(stage, deck+f"/CouplerPin{side+1}", (side*16, -length, 0), .20, .8)
+        assets.pin(stage, deck+f"/CouplerPin{side+1}", (side*16, -length, 0), .20, .8)
         deck_rail(stage, deck+f"/EdgeRail{side+1}", (side*12.2, -.16, -3.4), (side*12.2, -.16, -.03))
     deck_rail(stage, deck+"/FrontRail", (-12.2, -.16, -3.4), (12.2, -.16, -3.4))
     deck_rail(stage, deck+"/RearRail", (-10.05, -.16, -.03), (10.05, -.16, -.03))
-    label(stage, deck+"/DeckID", "LEVEL 02 / INSPECTION DECK", (-10.5, -.168, -2.5), .57, "white")
+    assets.label(stage, deck+"/DeckID", "LEVEL 02 / INSPECTION DECK", (-10.5, -.168, -2.5), .57, "white")
     # Two side trusses plus a rear cross-shaft form one passive rigid connecting yoke.
     for side in (-1, 1):
         x = side*16
@@ -217,13 +196,7 @@ def mechanism(output):
     hinge(stage, "J02_Deck", None, deck, P["deck_hinge"], (-95, 5))
     hinge(stage, "J03_RoofToYoke", roof, tie, rear_pin)
     hinge(stage, "J04_DeckToYoke", deck, tie, front_pin)
-    drive = UsdPhysics.DriveAPI.Apply(driven.GetPrim(), "angular")
-    drive.CreateTypeAttr("force")
-    drive.CreateTargetPositionAttr(P["target_angle_deg"])
-    drive.CreateTargetVelocityAttr(0)
-    drive.CreateStiffnessAttr(P["drive_stiffness"])
-    drive.CreateDampingAttr(P["drive_damping"])
-    drive.CreateMaxForceAttr(P["drive_max_force"])
+    angular_drive(driven, P)
     stage.GetRootLayer().documentation = "Three dynamic bodies, four revolute joints, one angular force drive. No authored motion samples."
     stage.GetRootLayer().Save()
 
@@ -244,19 +217,14 @@ def check_anchors(stage):
             raise ValueError(f"Disjoint initial hinge anchors: {prim.GetPath()}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, required=True)
-    args = parser.parse_args()
-    output = args.out.resolve()
+def build(output):
     output.mkdir(parents=True, exist_ok=False)
-    install_adapter()
-    courtyard.configure(output)
-    courtyard.site()
-    courtyard.localize_kit()
-    courtyard.make_vehicle()
-    static_hall(output)
-    mechanism(output)
+    assets = SiteAssets(output, geometry)
+    assets.site()
+    assets.localize_kit()
+    assets.make_vehicle()
+    static_hall(output, assets)
+    mechanism(output, assets)
     layers = ["../layers/03_mechanism.usda", "../layers/02_static_hall.usda", "../layers/01_site.usda"]
     complete = compose(output / "saves/02_complete_closed.usda", layers,
                        "Complete authored hall. Closed configuration; no simulation poses. See source/design.json for parameters.")
@@ -264,15 +232,20 @@ def main():
                         "Powered mechanical candidate; geometry and static display retained together.")
     control = compose(output / "candidates/motor_disabled.usda", ["./powered.usda"],
                       "Matched control. Only drive stiffness, damping and maxForce are overridden to zero.")
-    prim = control.OverridePrim("/World/Joints/M01_Roof")
-    for name in ("stiffness", "damping", "maxForce"):
-        prim.CreateAttribute("drive:angular:physics:"+name, Sdf.ValueTypeNames.Float, custom=False).Set(0.0)
+    disable_drive(control, "/World/Joints/M01_Roof")
     control.GetRootLayer().Save()
     compose(output / "scene.usda", ["./saves/02_complete_closed.usda"], "Complete inspection hall with InspectionWide camera.")
     check_anchors(complete)
     print(json.dumps({"scene": str(output / "scene.usda"),
                       "candidate": str(output / "candidates/powered.usda"),
                       "control": str(output / "candidates/motor_disabled.usda")}, indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    build(args.out.resolve())
 
 
 if __name__ == "__main__":
