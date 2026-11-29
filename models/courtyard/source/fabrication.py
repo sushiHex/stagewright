@@ -2,8 +2,8 @@
 from .common import begin, save_pass, CFG
 
 
-def build():
-    s,b,r=begin(5,"fabrication","05 | West fabrication hall",
+def build(output):
+    s,b,r=begin(output, 5,"fabrication","05 | West fabrication hall",
         "Receive stock, cut and machine it, then assemble full-size roof cassettes outside the moving court.")
     west=CFG["west_hall"]
     x0,x1=west["x_bounds"]
@@ -54,5 +54,5 @@ def build():
     b.label(r+"/Name","FABRICATION",(-36.05,-9.25,5.4),.56)
     b.label(r+"/FloorID","W01",(-34.6,-13.8,.03),.85,"graphite","XY")
     b.label(r+"/RouteLabel","ASSEMBLY",(-31.25,14.5,.03),.32,"white","XY")
-    save_pass(s,5,"fabrication","West fabrication hall",
+    save_pass(s,5,"West fabrication hall",
         "A 27 m long five-bay sawtooth workshop adds stock storage, machining, three benches and two full-size assembly jigs on the west terrace.")

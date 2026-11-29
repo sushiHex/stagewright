@@ -11,7 +11,7 @@ from pathlib import Path
 from pxr import Usd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from physics_usd import export_new_layer
+from usd_output import export_new_layer
 
 
 def sample(source, destination, seconds, render_layer=None):

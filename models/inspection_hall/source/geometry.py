@@ -1,13 +1,12 @@
-"""COURTYARD helper adapter: Exchange SDK primitives, original procedural detail."""
+"""Inspection hall geometry authored with the OpenUSD Exchange SDK."""
 from pathlib import Path
 import math
 import usdex.core as core
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade, UsdPhysics, Vt
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from models.courtyard.source import author as courtyard
+from pxr import Gf, Sdf, UsdGeom, UsdShade, UsdPhysics, Vt
+from models.courtyard.source.geometry import segment_frame
+from models.courtyard.source.site_assets import COLORS as SITE_COLORS
 
-COLORS = dict(courtyard.COLORS)
+COLORS = dict(SITE_COLORS)
 COLORS.update(teal=((.025, .59, .48), .46, .3), glazing=((.15, .30, .38), .2, .15))
 
 
@@ -74,30 +73,15 @@ def mesh(stage, path, points, faces, mat):
 
 
 def beam(stage, path, a, b, width, depth, mat, collision=False):
-    a, b = Gf.Vec3d(*a), Gf.Vec3d(*b)
-    d = b-a
-    return box(stage, path, (a+b)*.5, (width, depth, d.GetLength()), mat,
-               Gf.Rotation(Gf.Vec3d(0, 0, 1), d.GetNormalized()), collision)
+    center, length, rotation = segment_frame(a, b)
+    return box(stage, path, center, (width, depth, length), mat, rotation, collision)
 
 
 def tube(stage, path, a, b, radius, mat):
-    a, b = Gf.Vec3d(*a), Gf.Vec3d(*b)
-    d = b-a
-    prim = core.defineCylinder(stage, Sdf.Path(path), radius, d.GetLength(), "Z").GetPrim()
-    transform(prim, (a+b)*.5, Gf.Rotation(Gf.Vec3d(0, 0, 1), d.GetNormalized()))
+    center, length, rotation = segment_frame(a, b)
+    prim = core.defineCylinder(stage, Sdf.Path(path), radius, length, "Z").GetPrim()
+    transform(prim, center, rotation)
     return finish(stage, prim, mat)
-
-
-def install_adapter():
-    # Keep the supplied source verbatim; redirect shared helpers through usdex.core.
-    for name in ("material", "finish", "xform", "box", "cylinder", "mesh", "beam", "tube"):
-        setattr(courtyard, name, globals()[name])
-    courtyard.new_stage = lambda path: stage_at(courtyard.ROOT / path)
-
-
-label = courtyard.label
-rail = courtyard.railing
-pin = courtyard.pin
 
 
 def deck_rail(stage, path, a, b, height=1.1):

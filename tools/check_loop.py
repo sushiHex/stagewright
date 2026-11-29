@@ -1,22 +1,19 @@
 """Verify the canonical loop's container, decoded seam and repeated-pose images."""
 import ctypes
-import hashlib
 import json
 from pathlib import Path
 
 import numpy as np
 
+from file_digest import file_sha256
 from gpu_work import GpuPacer
+from output_files import replacement
 from project_paths import ROOT, SCENES, MOTION_SETTINGS
 
 PRODUCT = "Orbit360"
 FRAMES = ROOT / "build" / "frames" / "orbit360"
 VIDEO = ROOT / "build" / "out" / "orbit360.mp4"
 RECORD = ROOT / "build" / "checks" / "orbit360_verified.json"
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def require(condition, message):
@@ -111,13 +108,12 @@ def _check():
         decoded[i] = pixels
     seam_step(decoded, count)
     record = {"product": PRODUCT, "frames": count, "fps": fps, "width": width, "height": height,
-              "video_sha256": digest(VIDEO), "scene_sha256": digest(SCENES / "present.usda"),
+              "video_sha256": file_sha256(VIDEO), "scene_sha256": file_sha256(SCENES / "present.usda"),
               "repeated_poses": "pass", "source_and_decoded_seam": "pass",
               "container_timestamps": "pass"}
     RECORD.parent.mkdir(parents=True, exist_ok=True)
-    temporary = RECORD.with_suffix(".tmp")
-    temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
-    temporary.replace(RECORD)
+    with replacement(RECORD) as temporary:
+        temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
     print("PASS: unique loop frames, repeat-pose stability, source/decoded seam and uniform container timing")
 
 

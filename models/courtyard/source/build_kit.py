@@ -3,8 +3,8 @@ from .common import Builder, fresh
 from pxr import UsdGeom
 
 
-def build():
-    s = fresh("assets/workshop_kit.usda", "Kit")
+def build(output):
+    s = fresh(output / "assets/workshop_kit.usda", "Kit")
     UsdGeom.Xform.Define(s, "/Kit")
     s.GetRootLayer().documentation = "Original procedural components. No physics, motion, textures or external assets."
 

@@ -11,7 +11,6 @@
 # Exit status is nonzero if a requested product has no frame or fails to converge.
 import argparse
 import contextlib
-import os
 from math import gcd
 import sys
 import tempfile
@@ -19,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from usd_output import asset_identifier
 from project_paths import ROOT, MODEL, PUBLIC_STILLS
 
 DEFAULT_SCENE = MODEL / "scenes" / "present.usda"
@@ -26,6 +26,17 @@ OUT_DIR = ROOT / "build" / "stills"
 ALL_PRODUCTS = ("Hero", "Detail", "Main", "Wake")
 GHOST_DEFAULT = {"Main"}
 DEFAULT_SAMPLE_BATCH = 4
+
+
+def resolution(value):
+    """Parse a positive width and height for still or motion capture."""
+    try:
+        width, height = map(int, value.lower().split("x"))
+        if width > 0 and height > 0:
+            return width, height
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("expected WxH with positive dimensions")
 
 
 def iteration_samples(spp, sample_batch):
@@ -39,10 +50,7 @@ def write_override(scene, products, res, spp, ghost, qc, out_dir=OUT_DIR,
                    sample_batch=DEFAULT_SAMPLE_BATCH):
     batch = iteration_samples(spp, sample_batch)
     out_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        rel = os.path.relpath(scene, out_dir).replace("\\", "/")
-    except ValueError:  # Windows scenes can live on another drive.
-        rel = scene.resolve().as_posix()
+    rel = asset_identifier(scene, out_dir)
     asset = "@" + rel + "@"
     if "@" in rel:
         asset = "@@@" + rel.replace("@@@", "\\@@@") + "@@@"
@@ -146,7 +154,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--scene", type=Path, default=DEFAULT_SCENE)
     ap.add_argument("--products", default=",".join(ALL_PRODUCTS))
-    ap.add_argument("--res", default="960x540", help="WxH, or 'scene' to keep the authored resolution")
+    ap.add_argument("--res", type=lambda value: None if value == "scene" else resolution(value),
+                    default="960x540", help="WxH, or 'scene' to keep the authored resolution")
     ap.add_argument("--spp", type=int, default=64, help="0 keeps the authored sample count")
     ap.add_argument("--sample-batch", type=int, default=DEFAULT_SAMPLE_BATCH,
                     help="sample batch limit; uses a divisor of --spp, with 1 as reference; --spp 0 retains authored settings")
@@ -161,21 +170,13 @@ def main():
         ap.error("--spp must be nonnegative and --sample-batch must be positive")
     if a.max_steps < 0:
         ap.error("--max-steps must be nonnegative")
-    res = None
-    if a.res != "scene":
-        try:
-            res = tuple(int(v) for v in a.res.lower().split("x"))
-        except ValueError:
-            ap.error("--res must be WxH or scene")
-        if len(res) != 2 or min(res) <= 0:
-            ap.error("--res requires two positive dimensions")
     products = [p.strip() for p in a.products.split(",") if p.strip()]
     if not products or any(not p.isidentifier() for p in products):
         ap.error("--products requires comma-separated prim names")
     if not a.scene.is_file():
         ap.error(f"scene does not exist: {a.scene}")
     ghost_for = {"auto": GHOST_DEFAULT, "on": set(products), "off": set()}[a.ghost]
-    missing = render(a.scene.resolve(), products, res, a.spp, a.max_steps or 4 * max(a.spp, 64) + 64, ghost_for,
+    missing = render(a.scene.resolve(), products, a.res, a.spp, a.max_steps or 4 * max(a.spp, 64) + 64, ghost_for,
                      a.qc, a.prefix, a.out.resolve(), a.sample_batch)
     if missing:
         print(f"FAILED: no frame captured for {', '.join(missing)}")

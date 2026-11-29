@@ -1,20 +1,17 @@
 """Build COURTYARD, or compose a recorded replay with its static display scene."""
 import argparse
-import os
 from pathlib import Path
 import sys
 
 
-def relative(source, directory):
-    try:
-        path = os.path.relpath(source, directory).replace("\\", "/")
-        return path if path.startswith("../") else "./" + path  # anchored, never a search path
-    except ValueError:
-        return source.as_posix()
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 
 
 def view(output, replay=None):
-    from pxr import Gf, Sdf, Usd, UsdGeom, UsdRender
+    from pxr import Gf, Sdf, Usd, UsdGeom
+    from render_product import color_product
+    from usd_output import asset_identifier, export_new_layer
 
     source = output / "saves/08_logistics.usda" if replay is None else replay.resolve(strict=True)
     destination = output / ("scene.usda" if replay is None else "motion.usda")
@@ -39,39 +36,32 @@ def view(output, replay=None):
         camera.AddTransformOp().Set(Gf.Matrix4d().SetLookAt(
             Gf.Vec3d(88, -110, 65), Gf.Vec3d(0, 2, -1), Gf.Vec3d(0, 0, 1)).GetInverse())
         UsdGeom.Scope.Define(stage, "/Render")
-        product = UsdRender.Product.Define(stage, "/Render/Review")
-        product.CreateCameraRel().SetTargets([camera.GetPath()])
-        product.CreateResolutionAttr(Gf.Vec2i(1920, 1080))
-        for name, kind, value in (("deviceIds", Sdf.ValueTypeNames.UIntArray, [0]),
-                                  ("omni:rtx:pt:samplesPerIteration", Sdf.ValueTypeNames.Int, 4),
-                                  ("omni:rtx:pt:samplesPerPixel", Sdf.ValueTypeNames.UInt, 128),
-                                  ("omni:rtx:rendermode", Sdf.ValueTypeNames.Token, "PathTracing")):
-            product.GetPrim().CreateAttribute(name, kind).Set(value)
-        color = UsdRender.Var.Define(stage, "/Render/Review/Color")
-        color.CreateSourceNameAttr("LdrColor")
+        product, color = color_product(stage, "/Render/Review", camera.GetPath(), (1920, 1080), 128)
+        prim = product.GetPrim()
+        prim.CreateAttribute("deviceIds", Sdf.ValueTypeNames.UIntArray).Set([0])
+        prim.CreateAttribute("omni:rtx:pt:samplesPerIteration", Sdf.ValueTypeNames.Int).Set(4)
         color.GetPrim().CreateAttribute("omni:rtx:aov", Sdf.ValueTypeNames.Opaque)
-        product.CreateOrderedVarsRel().SetTargets([color.GetPath()])
         stage.GetRootLayer().documentation = "COURTYARD. Rebuilt scene with a fixed display camera."
     else:
         stage.GetRootLayer().documentation = "Recorded mechanism motion with static additions. No new physical evaluation of the additions."
     layer = Sdf.Layer.CreateAnonymous()
     layer.TransferContent(stage.GetRootLayer())
-    layer.subLayerPaths = [relative(path, output) for path in layers]
-    if not layer.Export(str(destination)):
-        raise RuntimeError(f"Cannot write {destination}")
+    layer.subLayerPaths = [asset_identifier(path, output) for path in layers]
+    export_new_layer(layer, destination)
     return destination
 
 
 def build(output):
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from source import author, common, build_kit, fabrication, metrology, control_gallery, logistics
+    from models.courtyard.source import build_kit, fabrication, geometry, metrology, control_gallery, logistics
+    from models.courtyard.source.author import STEPS
+    from models.courtyard.source.site_assets import SiteAssets
 
     output.mkdir(parents=True, exist_ok=False)
-    author.configure(output)
-    common.configure(output)
-    for step in (author.site, author.spine, author.mechanism, author.detail,
-                 build_kit.build, fabrication.build, metrology.build, control_gallery.build, logistics.build):
-        step()
+    assets = SiteAssets(output.resolve(), geometry)
+    for step in STEPS.values():
+        step(assets)
+    for step in (build_kit.build, fabrication.build, metrology.build, control_gallery.build, logistics.build):
+        step(output)
     return view(output)
 
 

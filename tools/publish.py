@@ -2,9 +2,9 @@
 import argparse
 import json
 import os
-import tempfile
 from pathlib import Path
 
+from output_files import replacement
 from physics_usd import pack
 
 
@@ -35,15 +35,8 @@ def _publish(source, directory, revisions):
     relative = Path("revisions") / f"{revision:04d}.usdz"
     pack(source, directory / relative)
     record = {"revision": revision, "scene": relative.as_posix()}
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
-                                     suffix=".json", delete=False) as output:
-        json.dump(record, output)
-        output.write("\n")
-        temporary = Path(output.name)
-    try:
-        temporary.replace(directory / "current.json")
-    finally:
-        temporary.unlink(missing_ok=True)
+    with replacement(directory / "current.json") as temporary:
+        temporary.write_text(json.dumps(record) + "\n", encoding="utf-8")
     print(f"Published revision {revision}: {directory / relative}")
     return record
 
