@@ -16,8 +16,10 @@ A traveling bridge carries a mecha upper body toward its matching legs. A driven
 moves the bridge; a passive hinge lets the load swing under gravity. PhysX records the
 body poses, and RTX renders their USD replay.
 
-Work in progress: a shorter assembly sequence, final lowering and capture that keeps
-the desktop responsive. Follow [the factory study](https://github.com/sushiHex/stagewright/issues/51).
+Latest: the factory edit now lowers the torso onto the legs, with lifting straps seated in
+the shoulder armor through hook release. A fixed-camera reveal shows the components and is
+labelled as a reconstruction, separate from the saved construction history. The study's
+scenes and films remain private. Follow [the factory study](https://github.com/sushiHex/stagewright/issues/51).
 
 ## Build from source
 
