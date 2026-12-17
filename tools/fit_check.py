@@ -44,6 +44,9 @@ EXPECTED_CAMERAS = ("Orbit_Camera", "Camera_ANIM1", "Camera_ANIM2", "Camera_ANIM
 
 FLOOR_ALLOWANCE_Z = 0.5  # floor inserts (turntable, belt) may overlap the domain only below this
 LFS_MAGIC = b"version https://git-lfs.github.com/spec/v1"
+# The blueprint's deepest folders pass the 260-character Windows path limit, sooner from a longer checkout
+# path, and a plain walk skips them without notice. This prefix makes a drive path extended-length.
+LONG = "\\\\?\\" if os.name == "nt" else ""
 
 results = []   # (check, status, detail)
 md = []        # report body
@@ -57,10 +60,22 @@ def record(check, status, detail=""):
 
 
 def rel(p):
+    # Absolute without following links: in a worktree external/ is a link whose target lies outside ROOT.
     try:
-        return Path(p).resolve().relative_to(ROOT).as_posix()
+        return Path(os.path.abspath(str(p).removeprefix(LONG))).relative_to(ROOT).as_posix()
     except ValueError:
         return str(p)
+
+
+def strip_root(text):
+    return text.replace(ROOT.as_posix() + "/", "").replace(str(ROOT) + "\\", "")
+
+
+def walk(top):
+    """os.walk over the extended-length path; a folder that cannot be listed stops the check."""
+    def fail(error):
+        raise error
+    return os.walk(LONG + str(top), onerror=fail)
 
 
 def fmt(v, nd=1):
@@ -265,14 +280,14 @@ def classify_problems(stage, diags, errs):
         text = str(e)
         m = re.search(r"@([^@]+)@", text)
         cat = classify(m.group(1)) if m else "other"
-        md.append(f"- Composition error, **{cat}**: `{text[:400]}`")
+        md.append(f"- Composition error, **{cat}**: `{strip_root(text)[:400]}`")  # cut after the root is removed
     seen = {str(e)[:120] for e in errs}
     for d in diags:
         if any(d.commentary[:60] in s or s[:60] in d.commentary for s in seen):
             continue
         m = re.search(r"@([^@]+)@", d.commentary)
         cat = classify(m.group(1)) if m else "other"
-        md.append(f"- Diagnostic `{d.diagnosticCodeString}`, **{cat}**: `{d.commentary[:300]}`")
+        md.append(f"- Diagnostic `{d.diagnosticCodeString}`, **{cat}**: `{strip_root(d.commentary)[:300]}`")
     ours = [e for e in errs if ASSET.name in str(e) or "/World/WindTunnel" in str(e)]
     record("No composition errors from our environment", "PASS" if not ours else "FAIL",
            f"{len(errs)} error(s) on the stage, {len(ours)} from the environment")
@@ -991,10 +1006,11 @@ CODE_EXT = {".py", ".usda", ".kit", ".toml", ".json", ".js", ".ts"}
 def check_references():
     md.append("\n## 6. Blueprint source that addresses the old environment\n")
     names = set()
-    for p in OLD_ENV_DIR.rglob("*"):
-        if p.suffix in (".usd", ".usda", ".usdc") and ".thumbs" not in p.parts:
-            names.add(p.stem)
-    names |= {p.name for p in (OLD_ENV_DIR / "prop").iterdir()} if (OLD_ENV_DIR / "prop").is_dir() else set()
+    old_env = Path(LONG + str(OLD_ENV_DIR))
+    for _, dirnames, filenames in walk(OLD_ENV_DIR):
+        dirnames[:] = [d for d in dirnames if d != ".thumbs"]
+        names.update(Path(n).stem for n in dirnames + filenames if Path(n).suffix in (".usd", ".usda", ".usdc"))
+    names |= {p.name for p in (old_env / "prop").iterdir()} if (old_env / "prop").is_dir() else set()
     # Drop the asset-pipeline folder names (geometry, material_render, proxy, rig_skel ...): they are
     # generic words, not names of anything in the old environment.
     generic = re.compile(r"^(geometry|material|preview|proxy|rig)(_\w+)?$")
@@ -1015,10 +1031,10 @@ def check_references():
     scanned = 0
     skipped = Counter()   # reason -> count, for files with a scanned extension that were not read
     other_ext = Counter()
-    for dirpath, dirnames, filenames in os.walk(BP):
+    for dirpath, dirnames, filenames in walk(BP):
         dirnames[:] = [d for d in dirnames if d != ".git"]
         dp = Path(dirpath)
-        if dp == OLD_ENV_DIR or OLD_ENV_DIR in dp.parents:
+        if dp == old_env or old_env in dp.parents:
             continue
         for fn in filenames:
             f = dp / fn
@@ -1061,9 +1077,9 @@ def check_references():
         md.append("| Pattern | Location | Line |\n|---|---|---|")
         for label, f, i, line in hits:
             md.append(f"| {label} | `{f}:{i}` | `{line.replace('|', '/')}` |")
-    addressing = [h for h in hits if h[0] in ("path under /World/WindTunnel", "old env asset name")
-                  and not h[1].endswith("stages/Base.usda")]
-    only_arc = all(h[1].endswith("stages/Base.usda") for h in hits)
+    base = rel(STAGES / "Base.usda")   # the layer that defines /World/WindTunnel and its payload
+    addressing = [h for h in hits if h[0] in ("path under /World/WindTunnel", "old env asset name") and h[1] != base]
+    only_arc = all(h[1] == base for h in hits)
     if addressing:
         md.append("\n**Some files address the old environment's contents; see the table.**")
     else:
@@ -1144,8 +1160,7 @@ def write_report(car):
                "authored extents, which are stale on several meshes.")
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     report = "\n".join(head + [""] + md + nc + rec) + "\n"
-    report = report.replace(ROOT.as_posix() + "/", "").replace(str(ROOT) + "\\", "")
-    REPORT.write_text(report, encoding="utf-8", newline="\n")
+    REPORT.write_text(strip_root(report), encoding="utf-8", newline="\n")
     print("wrote", REPORT)
 
 
