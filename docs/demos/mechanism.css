@@ -20,8 +20,8 @@ button:hover{color:#fff}button:focus-visible,input:focus-visible{outline:1px sol
 button svg{width:18px;height:18px;fill:currentColor;vertical-align:middle}
 .timeline{display:flex;align-items:center;min-height:30px}input{width:100%;margin:0;accent-color:#e6a15b;cursor:pointer}
 input:disabled{opacity:.3;cursor:default}.meta{color:#b9c7cf;font-size:12px}
-p{margin:12px 0}h1{font-size:16px;letter-spacing:.12em;margin:18px 0 8px}h2{font-size:14px;font-weight:400}
+p{margin:12px 0}h1{font-size:16px;letter-spacing:.12em;margin:18px 0 8px}
 details{margin:16px 0}summary{cursor:pointer}pre{white-space:pre-wrap;font:inherit;max-width:100ch}
-a{color:#8dc7e5}.path{overflow-wrap:anywhere}#status:empty{display:none}
+a{color:#8dc7e5}#status:empty{display:none}
 @media(max-width:700px){main{padding:0 10px;margin:10px auto}.toolbar{gap:6px}.passes{gap:4px}button{padding:6px 8px;font-size:12px}.overlay{top:10px;left:12px}#label{font-size:12px}#reading{font-size:10px}}
-html.embedded main{margin:0;padding:0;max-width:none}html.embedded main> :not(figure):not(.screen):not(#status){display:none}
+html.embedded main{margin:0;padding:0;max-width:none}html.embedded main> :not(figure):not(#status){display:none}

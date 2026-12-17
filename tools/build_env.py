@@ -230,8 +230,7 @@ def nozzle_size(y):
 
 
 def ring(y, hw, h, r, off, n_arc):
-    p = ml.u_profile(hw + off, h + off, r + off, n_arc)
-    return np.stack([p[:, 0], np.full(len(p), y), p[:, 1]], 1)
+    return u_path(y, hw + off, h + off, r + off, n_arc)
 
 
 def nozzle_mesh():
@@ -339,8 +338,7 @@ def honeycomb_mesh(tile):
     """The honeycomb face as one planar polygon facing downstream, with UVs in the hex lattice's
     own period (tile = (tx, tz) cm)."""
     y = CFG["honeycomb"]["y"]
-    p = ml.u_profile(*nozzle_size(y), CFG["nozzle"]["n_arc"])
-    pts = np.stack([p[:, 0], np.full(len(p), y), p[:, 1]], 1)
+    pts = u_path(y, *nozzle_size(y), CFG["nozzle"]["n_arc"])
     face = list(range(len(pts)))
     # Face downstream (-Y) so it reads through the exit.
     if ml.newell(pts[face]) @ np.array([0, -1.0, 0]) < 0:
@@ -455,13 +453,13 @@ def nozzle_long_seams():
     return out
 
 
-def member(p0, p1, w, ext=None):
+def member(p0, p1, w):
     """A straight square steel tube (chamfered corners) from p0 to p1, run on past both ends by
-    ext so joints overlap rather than meet face to face (the validator's weld check flags points
+    0.3 w so joints overlap rather than meet face to face (the validator's weld check flags points
     that coincide)."""
     p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
     T = (p1 - p0) / np.linalg.norm(p1 - p0)
-    ext = 0.3 * w if ext is None else ext
+    ext = 0.3 * w
     B = np.cross(T, (0.0, 0.0, 1.0))
     B = np.array([1.0, 0.0, 0.0]) if np.linalg.norm(B) < 1e-3 else B / np.linalg.norm(B)
     h, c = w / 2, 0.12 * w
@@ -523,7 +521,7 @@ def chamber_portal():
     return out
 
 
-def panel_grid(mb, axis, plane, outward, u_rng, v_rng, skip=None, tile=None):
+def panel_grid(mb, axis, plane, outward, u_rng, v_rng, tile=None):
     """Acoustic panels on a wall. axis: the wall normal axis (0 x, 1 y, 2 z); plane: the interior
     face coordinate; outward: +1/-1, the direction INTO the hall from the wall."""
     hcfg = CFG["hall"]
@@ -536,8 +534,6 @@ def panel_grid(mb, axis, plane, outward, u_rng, v_rng, skip=None, tile=None):
         for j in range(nv):
             u0, u1 = u_rng[0] + i * pu + g / 2, u_rng[0] + (i + 1) * pu - g / 2
             v0, v1 = v_rng[0] + j * pv + g / 2, v_rng[0] + (j + 1) * pv - g / 2
-            if skip and skip(u0, u1, v0, v1):
-                continue
             lo, hi = [0.0] * 3, [0.0] * 3
             lo[others[0]], hi[others[0]] = u0, u1
             lo[others[1]], hi[others[1]] = v0, v1
@@ -672,8 +668,7 @@ def build_parts(tiles):
     ys = cc["screen_y"]
     off = (cc["lip_y"] - R - ys) * math.tan(math.radians(cc["diffuser_deg"]))
     shw, sh_, sr = cc["throat_hw"] + off, cc["throat_h"] + off, cc["throat_r"] + off
-    sp = ml.u_profile(shw, sh_, sr, cc["n_arc"])
-    spts = np.stack([sp[:, 0], np.full(len(sp), ys), sp[:, 1]], 1)
+    spts = u_path(ys, shw, sh_, sr, cc["n_arc"])
     sface = list(range(len(spts)))
     if ml.newell(spts[sface]) @ np.array([0, 1.0, 0]) < 0:
         sface.reverse()
@@ -705,37 +700,39 @@ def build_parts(tiles):
     # seams) and charcoal perforated acoustic panels standing proud of it. Kept per wall so each
     # prim's bounds stay tight.
     walls = {
-        "WallLeft": ((x0 - wt, y0 - wt, z0), (x0, y1 + wt, z1), (0, x0, +1, (y0, y1), (z0, z1), None)),
-        "WallRight": ((x1, y0 - wt, z0), (x1 + wt, y1 + wt, z1), (0, x1, -1, (y0, y1), (z0, z1), None)),
-        # The collector diffuser runs into this wall, and the panels behind it are hidden by the
-        # duct and its screen; skipping whole 300 cm panels left a black void around the collector.
-        "WallDownstream": ((x0, y0 - wt, z0), (x1, y0, z1), (1, y0, +1, (x0, x1), (z0, z1), None)),
-        # The settling chamber box runs into this wall and hides the panels behind it; skipping
-        # whole 300 cm panels here instead left a black void around the chamber.
-        "WallUpstream": ((x0, y1, z0), (x1, y1 + wt, z1), (1, y1, -1, (x0, x1), (z0, z1), None)),
-        "Ceiling": ((x0 - wt, y0 - wt, z1), (x1 + wt, y1 + wt, z1 + wt), (2, z1, -1, (x0, x1), (y0, y1), None)),
+        "WallLeft": ((x0 - wt, y0 - wt, z0), (x0, y1 + wt, z1), (0, x0, +1, (y0, y1), (z0, z1))),
+        "WallRight": ((x1, y0 - wt, z0), (x1 + wt, y1 + wt, z1), (0, x1, -1, (y0, y1), (z0, z1))),
+        # Panels continue behind the collector duct and the settling chamber: skipping whole
+        # 300 cm panels there left black voids around both.
+        "WallDownstream": ((x0, y0 - wt, z0), (x1, y0, z1), (1, y0, +1, (x0, x1), (z0, z1))),
+        "WallUpstream": ((x0, y1, z0), (x1, y1 + wt, z1), (1, y1, -1, (x0, x1), (z0, z1))),
+        "Ceiling": ((x0 - wt, y0 - wt, z1), (x1 + wt, y1 + wt, z1 + wt), (2, z1, -1, (x0, x1), (y0, y1))),
     }
-    for name, (lo, hi, (axis, plane, sign, ur, vr, skip)) in walls.items():
+    for name, (lo, hi, (axis, plane, sign, ur, vr)) in walls.items():
         parts["Hall"][name + "Backing"] = (ml.MeshBuilder().add(*ml.chamfered_box(lo, hi, 2.0)), "Gap")
         mb = ml.MeshBuilder()
-        panel_grid(mb, axis, plane, sign, ur, vr, skip, tile=tiles["perf"])
+        panel_grid(mb, axis, plane, sign, ur, vr, tile=tiles["perf"])
         parts["Hall"][name] = (mb, "Acoustic")
 
     # Ceiling fixtures: a steel housing per light with an emissive diffuser on its underside.
     L = CFG["lights"]
     za, zb = L["panel_z"]
+    e = L["housing"]
+
+    def fixture(x, y, w, l):
+        """Steel housing and the emissive diffuser on its underside."""
+        return (ml.chamfered_box((x - w / 2 - e, y - l / 2 - e, za), (x + w / 2 + e, y + l / 2 + e, zb), 1.0),
+                ml.chamfered_box((x - w / 2, y - l / 2, za - 0.6), (x + w / 2, y + l / 2, za + 0.2), 0.2))
+
     housing, diff = {"EmitPool": [], "EmitHall": []}, {"EmitPool": [], "EmitHall": []}
     for x, y, pool in light_grid():
         k = "EmitPool" if pool else "EmitHall"
-        e = L["housing"]
-        housing[k].append(ml.chamfered_box((x - L["w"] / 2 - e, y - L["l"] / 2 - e, za), (x + L["w"] / 2 + e, y + L["l"] / 2 + e, zb), 1.0))
-        diff[k].append(ml.chamfered_box((x - L["w"] / 2, y - L["l"] / 2, za - 0.6), (x + L["w"] / 2, y + L["l"] / 2, za + 0.2), 0.2))
-    kx, ky, K = 0.0, CFG["turntable"]["cy"], L["key"]
-    e = L["housing"]
-    housing["EmitPool"].append(ml.chamfered_box((kx - K["w"] / 2 - e, ky - K["l"] / 2 - e, za),
-                                                (kx + K["w"] / 2 + e, ky + K["l"] / 2 + e, zb), 1.0))
-    part("Hall", "LightDiffuserKey", "EmitKey",
-         ml.chamfered_box((kx - K["w"] / 2, ky - K["l"] / 2, za - 0.6), (kx + K["w"] / 2, ky + K["l"] / 2, za + 0.2), 0.2))
+        box, diffuser = fixture(x, y, L["w"], L["l"])
+        housing[k].append(box)
+        diff[k].append(diffuser)
+    box, diffuser = fixture(0.0, CFG["turntable"]["cy"], L["key"]["w"], L["key"]["l"])
+    housing["EmitPool"].append(box)
+    part("Hall", "LightDiffuserKey", "EmitKey", diffuser)
     part("Hall", "LightHousings", "Steel", *(housing["EmitPool"] + housing["EmitHall"]))
     for k, name in (("EmitPool", "LightDiffusersPool"), ("EmitHall", "LightDiffusersHall")):
         if diff[k]:
@@ -838,14 +835,15 @@ def build(destination=MODEL):
 
     L = CFG["lights"]
     lights = ux.defineXform(root, "Lights").GetPrim()
+    light_z = L["panel_z"][0] - 0.6 - L["light_gap"]
     for k, (x, y, pool) in enumerate(light_grid(), 1):
         light = ux.defineRectLight(lights, f"Panel_{k:02d}", L["w"], L["l"],
                                    L["pool_intensity"] if pool else L["intensity"])
         # RectLight emits along its local -Z: an untransformed light already points down.
-        xf(light.GetPrim(), (x, y, L["panel_z"][0] - 0.6 - L["light_gap"]))
+        xf(light.GetPrim(), (x, y, light_z))
     K = L["key"]
     key = ux.defineRectLight(lights, "TurntableKey", K["w"], K["l"], K["intensity"])
-    xf(key.GetPrim(), (0.0, CFG["turntable"]["cy"], L["panel_z"][0] - 0.6 - L["light_gap"]))
+    xf(key.GetPrim(), (0.0, CFG["turntable"]["cy"], light_z))
     S = CFG["strips"]
     for s, side in ((-1, "Left"), (1, "Right")):
         strip = ux.defineRectLight(lights, f"Cove{side}", S["w"], S["y"][1] - S["y"][0], S["intensity"])
