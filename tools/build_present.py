@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import meshlib as ml  # noqa: E402
 from build_env import CFG as ENV  # noqa: E402
 
-from project_paths import ROOT, MODEL, MOTION_SETTINGS
+from project_paths import MODEL, MOTION_SETTINGS
 
 SCENES = {"reference": MODEL / "scenes" / "present.usda", "payload": MODEL / "scenes" / "present_payload.usda"}
 
@@ -170,7 +170,7 @@ def slant_start():
 def section(x):
     """Half width, bottom z and top z (mm) of the body's cross-section at x mm from the nose."""
     a = AHMED
-    L, W, H, R, clr = a["L"], a["W"], a["H"], a["nose_r"], a["clearance"]
+    W, H, R, clr = a["W"], a["H"], a["nose_r"], a["clearance"]
     d = 0.0
     if x < R:
         d = R - math.sqrt(max(R * R - (R - x) ** 2, 0.0))

@@ -256,7 +256,7 @@ def classify(path_text):
 
 
 def classify_problems(stage, diags, errs):
-    from pxr import Sdf, UsdGeom
+    from pxr import Sdf
 
     md.append("\n### Composition errors and missing assets (stage fully loaded)\n")
     if not errs and not diags:

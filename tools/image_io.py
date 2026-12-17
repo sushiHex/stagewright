@@ -15,8 +15,7 @@ class ImageCodec:
         self._closed = False
 
     def __enter__(self):
-        if self._closed:
-            raise RuntimeError("Image codec session is closed")
+        self._open()
         return self
 
     def __exit__(self, *exc):
@@ -41,11 +40,6 @@ class ImageCodec:
         if image is None:
             raise RuntimeError(f"Could not decode {path}")
         return np.array(image.cpu(), copy=True)[..., :3]
-
-    def read_rgb_batch(self, paths):
-        """Decode a small batch in input order, returning owned RGB snapshots."""
-        return [np.array(image.cpu(), copy=True)[..., :3]
-                for image in self.read_images(paths)]
 
     def read_images(self, paths, *, cuda_stream=0):
         """Return native decoded images in order, with their buffers owned by each image."""

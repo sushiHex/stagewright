@@ -1,7 +1,6 @@
 """Verify the canonical loop's container, decoded seam and repeated-pose images."""
 import ctypes
 import json
-from pathlib import Path
 
 import numpy as np
 
