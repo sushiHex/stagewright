@@ -59,22 +59,20 @@ def corner_array(boxes):
 
 
 def rectangle_union(lo, hi):
-    """Area covered by axis-aligned rectangles. Sweep x with linear scratch space."""
+    """Exact area covered by axis-aligned rectangles."""
     if not len(lo):
         return 0.0
     order = np.argsort(lo[:, 1])
     lo, hi = lo[order], hi[order]
     xs = np.unique(np.concatenate((lo[:, 0], hi[:, 0])))
-    area = 0.0
-    for left, right in zip(xs, xs[1:]):
-        active = (lo[:, 0] <= left) & (hi[:, 0] >= right)
-        bottoms, tops = lo[active, 1], hi[active, 1]
-        if len(tops):
-            # A sorted interval contributes only its part above earlier intervals.
-            starts = bottoms.copy()
-            starts[1:] = np.maximum(starts[1:], np.maximum.accumulate(tops[:-1]))
-            area += (right - left) * np.maximum(tops - starts, 0).sum()
-    return float(area)
+    # Sweep every x strip at once: a rectangle sorted by bottom contributes only its part
+    # above the tops of earlier rectangles active in the same strip.
+    active = (lo[:, 0] <= xs[:-1, None]) & (hi[:, 0] >= xs[1:, None])
+    tops = np.where(active, hi[:, 1], -np.inf)
+    covered = np.full_like(tops, -np.inf)
+    covered[:, 1:] = np.maximum.accumulate(tops[:, :-1], axis=1)
+    above = np.where(active, np.maximum(hi[:, 1] - np.maximum(lo[:, 1], covered), 0), 0)
+    return float(above.sum(axis=1) @ np.diff(xs))
 
 
 def joint_body_indices(joint, indices):

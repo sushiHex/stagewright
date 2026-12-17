@@ -115,7 +115,7 @@ def assess(result, out, design, control=False):
     stage, record, paths, poses, seconds = load_recording(result)
     # The evaluation covers the complete 20-second operation at the recorded tick rate.
     fps = record["fps"]
-    if fps <= 0 or record["samples"] != 20 * fps or seconds.shape != (record["samples"],):
+    if fps <= 0 or record["samples"] != 20 * fps:
         raise ValueError("Expected the full 20-second hall recording")
     if not np.allclose(seconds, np.arange(1, len(seconds) + 1) / fps, rtol=0, atol=1e-8):
         raise ValueError("Recording timestamps do not match its tick rate")

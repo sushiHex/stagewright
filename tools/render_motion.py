@@ -119,23 +119,21 @@ def warmup_frames(start, count, loop):
 
 def render(frames, res, spp, out_dir, max_steps, scene=SCENE, product=PRODUCT,
            fps=None, count=None, supersample=2, loop=None, cpu_readback=False,
-           sample_batch=stills.DEFAULT_SAMPLE_BATCH, snapshot_poses=False, *, encode_options=None):
+           sample_batch=stills.DEFAULT_SAMPLE_BATCH, snapshot_poses=False):
+    """Render frames; the caller holds frame_access(out_dir)."""
     frames = list(frames)
     fps, count = motion_timing(product, fps, count)
     loop = loop_enabled(product, loop, scene)
     canonical = uses_builtin_frames(scene, product, fps, count, loop, out_dir)
     if canonical:
         check_builtin_quality(frames, count, res, spp, supersample)
-    with frame_access(out_dir):
-        complete = out_dir / "_complete"
-        if canonical:
-            complete.unlink(missing_ok=True)
-        _render(frames, res, spp, out_dir, max_steps, scene, product, fps, count, supersample,
-                loop, cpu_readback, sample_batch, snapshot_poses)
-        if canonical:
-            complete.write_text(str(count), encoding="ascii")
-        if encode_options is not None:
-            _encode(out_dir, *encode_options, fps, count, product, scene, loop)
+    complete = out_dir / "_complete"
+    if canonical:
+        complete.unlink(missing_ok=True)
+    _render(frames, res, spp, out_dir, max_steps, scene, product, fps, count, supersample,
+            loop, cpu_readback, sample_batch, snapshot_poses)
+    if canonical:
+        complete.write_text(str(count), encoding="ascii")
 
 
 def _render(frames, res, spp, out_dir, max_steps, scene, product, fps, count, supersample,
@@ -318,12 +316,15 @@ def parse_args(argv=None):
 
 def main():
     a = parse_args()
-    if not a.no_render:
-        render(a.frames, a.res, a.spp, a.out.resolve(), a.max_steps or 4 * max(a.spp, 64) + 64,
-               a.scene.resolve(), a.product, a.fps, a.count, a.supersample, a.loop, a.cpu_readback, a.sample_batch,
-               a.snapshot_poses, encode_options=(a.gif_width, a.gif_fps, a.gif) if a.encode else None)
-    elif a.encode:
-        encode(a.out.resolve(), a.gif_width, a.gif_fps, a.gif, a.fps, a.count, a.product, a.scene.resolve(), a.loop)
+    out, scene = a.out.resolve(), a.scene.resolve()
+    # One lock covers render and encode so no other worker changes frames in between.
+    with frame_access(out):
+        if not a.no_render:
+            render(a.frames, a.res, a.spp, out, a.max_steps or 4 * max(a.spp, 64) + 64,
+                   scene, a.product, a.fps, a.count, a.supersample, a.loop, a.cpu_readback, a.sample_batch,
+                   a.snapshot_poses)
+        if a.encode:
+            _encode(out, a.gif_width, a.gif_fps, a.gif, a.fps, a.count, a.product, scene, a.loop)
 
 
 if __name__ == "__main__":

@@ -9,22 +9,18 @@ import numpy as np
 from pxr import Usd, UsdGeom
 
 from physics_usd import pack, export
-from recording import unit_quaternions
+from recording import read_samples, unit_quaternions
 
 
 def measure(recording, scale):
-    with np.load(recording / "poses.npz", allow_pickle=False) as poses:
-        samples = poses["poses"]
-        if samples.ndim != 3 or samples.shape[-1] != 7 or not samples.size or not np.isfinite(samples).all():
-            raise ValueError("Expected finite, nonempty position and quaternion samples")
-        positions = samples[..., :3]
-        travel = np.linalg.norm(positions-positions[0], axis=2).max(axis=0) * scale
-        quaternions = unit_quaternions(samples[..., 3:].astype(np.float64))
-        cosine = np.clip(np.abs((quaternions*quaternions[0]).sum(axis=2)), 0, 1)
-        angles = np.degrees(2*np.arccos(cosine)).max(axis=0)
-        return [{"path": str(path), "max_translation_m": float(distance),
-                 "max_rotation_degrees": float(angle)}
-                for path, distance, angle in zip(poses["paths"], travel, angles, strict=True)]
+    paths, samples, _ = read_samples(recording)
+    positions = samples[..., :3]
+    travel = np.linalg.norm(positions-positions[0], axis=2).max(axis=0) * scale
+    quaternions = unit_quaternions(samples[..., 3:].astype(np.float64))
+    cosine = np.clip(np.abs((quaternions*quaternions[0]).sum(axis=2)), 0, 1)
+    angles = np.degrees(2*np.arccos(cosine)).max(axis=0)
+    return [{"path": path, "max_translation_m": float(distance), "max_rotation_degrees": float(angle)}
+            for path, distance, angle in zip(paths, travel, angles, strict=True)]
 
 
 def execute(source, destination, physics_python, steps=360, fps=120):
