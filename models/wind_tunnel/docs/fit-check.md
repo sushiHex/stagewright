@@ -15,7 +15,7 @@ This is a conceptual presentation environment. The check covers composition, tra
 | Loaded payload arcs: one arc to test_section.usda:/Environment, old env layer unused | **PASS** | [('test_section.usda', '/Environment')] |
 | /World/WindTunnel local-to-world is identity | **PASS** |  |
 | No composition errors from our environment | **PASS** | 1 error(s) on the stage, 0 from the environment |
-| Environment asset attributes all resolve | **PASS** | 0 unresolved in /World/WindTunnel; 18 on the whole stage |
+| Environment asset attributes all resolve | **PASS** | 0 unresolved in /World/WindTunnel; 17 on the whole stage |
 | /World/CAE composed transform matches Base.usda source values | **PASS** |  |
 | Domain recomputed from source agrees with CLAUDE.md | **PASS** | X -144.0..144.0, Y -650.0..430.0, Z -4.0..248.0 |
 | Environment authored extents match their points | **PASS** | 0.0000 cm |
@@ -57,7 +57,7 @@ After loading `/World/WindTunnel`, its payload arcs are `[('test_section.usda', 
 
 ### Composition errors and missing assets (stage fully loaded)
 
-- Composition error, **git-lfs pointer (file present, content not fetched)**: `Could not open asset @external/blueprint/source/specializations/auto-aero/data/low_res/detailed_car_510/aero_suv_low.ply@ for payload introduced by @external/blueprint/source/specializations/auto-aero/stages/layers/CarCFD.usda@</World/CarCFD{Rims=Standard}{Mirrors=On}{Spoiler=On}{Ride_Height=High}> -- Cannot determine file`
+- Composition error, **git-lfs pointer (file present, content not fetched)**: `Could not open asset @external/blueprint/source/specializations/auto-aero/data/low_res/detailed_car_510/aero_suv_low.ply@ for payload introduced by @external/blueprint/source/specializations/auto-aero/stages/layers/CarCFD.usda@</World/CarCFD{Rims=Standard}{Mirrors=On}{Spoiler=On}{Ride_Height=High}> -- Cannot determine file format for @external/blueprint/source/specializations/auto-aero/data/low_re`
 
 Asset-valued attributes that do not resolve to real content, by owner:
 
@@ -68,7 +68,6 @@ Asset-valued attributes that do not resolve to real content, by owner:
 | `/World/CAE` | unresolved | 2 | `/World/CAE/PlanarSlice_VelocityMagnitude/Materials/UnlitScalarColor/Shader.inputs:lut = @cae/colormaps/gist_rainbow.png@` |
 | `/World/CarHero` | MDL or shader search path (resolved by the renderer, not by Ar) | 4 | `/World/CarHero/Looks/Plastic_Black/Shader.info:mdl:sourceAsset = @OmniPBR.mdl@` |
 | `/World/CarHero` | git-lfs pointer (file present, content not fetched) | 1 | `/World/CarHero/Looks/Screen/Shader.inputs:emissive_mask_texture = @./Textures/ConceptCar_interiorScreenMat_emissive.1002.png@` |
-| `/World/CarHero` | unresolved | 1 | `/World/CarHero/Looks/Carbon_Fiber_Clearcoat/Shader.info:mdl:sourceAsset = @../omniverse-content-production.s3.us-west-2.amazonaws.com/Materi` |
 
 ## 2. CFD domain, recomputed from the blueprint source
 
@@ -274,11 +273,11 @@ The Y gap is measured from the nozzle mesh's most downstream point (the rolled l
 | `FullOrbit_Camera` | 600 (1..600) | (-750.0, -788.0, 298.1)..(750.0, 712.0, 298.1) | none | yes | 100% of samples | 655..915 | nozzle, turntable, belt, left wall |
 | `CameraMAIN_00` | static | (-776.9, 653.6, 411.0)..(-776.9, 653.6, 411.0) | none | yes | 100% of samples | 1014..1014 | collector, turntable, belt, left wall, right wall, downstream wall |
 
-Method: every camera position (one per authored transform time sample) is tested against each renderable environment gprim's world AABB. A position inside an AABB is then classified against that mesh with ray parity (+Z, +X and -X rays): **material** means inside the solid, **opening** means enclosed by the shell above and on both sides, i.e. clear air inside the nozzle or collector duct, and **air** means clear air that only falls inside the box. 'In view' is a frustum-against-AABB test: the part's box enters the frustum, which says nothing about occlusion.
+Method: every camera position (one per authored camera or transform time sample) is tested against each renderable environment gprim's world AABB. A position inside an AABB is then classified against that mesh with ray parity (+Z, +X and -X rays): **material** means inside the solid, **opening** means enclosed by the shell above and on both sides, i.e. clear air inside the nozzle or collector duct, and **air** means clear air that only falls inside the box. 'In view' is a frustum-against-AABB test: the part's box enters the frustum, which says nothing about occlusion.
 
 Nozzle lip clearance along Y: of the camera samples that fall within the nozzle's width and height (2027), the most upstream is `Camera_ANIM3` at Y 727.3, 35.2 cm downstream of the plane of the lip (the nozzle mesh's most downstream point, Y 762.5). This is a separation along Y only, not a distance to the surface.
 
-Nozzle surface clearance: the exact minimum distance from any camera sample (2361 samples, all cameras) to the nozzle mesh's 5,616 triangles is **99.9 cm**, `Camera_ANIM3` at (297.2, 670.1, 172.0). Samples are the authored transform time samples; the path between two samples is not swept.
+Nozzle surface clearance: the exact minimum distance from any camera sample (2361 samples, all cameras) to the nozzle mesh's 5,616 triangles is **99.9 cm**, `Camera_ANIM3` at (297.2, 670.1, 172.0). Samples use authored camera and transform times; the path between two samples is not swept.
 
 - Gprims under `/World/Cameras` (Kit viewport camera models): 7, of which 0 are visible with default or render purpose.
 

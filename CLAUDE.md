@@ -299,6 +299,12 @@ dependency, not a completed hall, loaded mechanism, structure or model-construct
   where they exist, and fall back to plain `pxr` otherwise.
 - Use `.venv/Scripts/nvidia_usd_validate.exe <file>` for changed USD assets when checking authoring
   correctness or integration. Documentation-only changes do not require asset validation.
+- **`fit_check.py` in a worktree:** `external/blueprint` exists only in the primary checkout, so link
+  that `external/` folder into the worktree. Windows long paths are off on this machine and blueprint
+  files run past 260 characters, so USD resolves fewer blueprint assets from a longer checkout path:
+  the same files gave a whole-stage unresolved count of 17 from a 32-character path and 20 from 41
+  characters and up (the environment's own count stayed 0). Regenerate `fit-check.md` from the
+  primary checkout or a path of the same length.
 - Author with `pxr` and render with ovrtx in **separate processes**, since ovrtx bundles its own USD
   runtime.
 - Final captures use `omni:rtx:rendermode = "PathTracing"` on the RenderProduct. The upstream ovrtx
