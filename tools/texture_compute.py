@@ -32,13 +32,26 @@ def _reverse(src: wp.array(dtype=wp.vec2d, ndim=2), dst: wp.array(dtype=wp.vec2d
 
 
 @wp.kernel
-def _butterfly(data: wp.array(dtype=wp.vec2d, ndim=2), half: int, axis: int, direction: wp.float64):
+def _twiddles(table: wp.array(dtype=wp.vec2d), direction: wp.float64):
+    # Entry half + j holds the stage-`half` rotation for pair offset j.
+    t = wp.tid()
+    if t > 0:
+        half = int(1)
+        while half * 2 <= t:
+            half *= 2
+        j = t - half
+        angle = direction * wp.float64(math.pi) * wp.float64(j) / wp.float64(half)
+        table[t] = wp.vec2d(wp.cos(angle), wp.sin(angle))
+
+
+@wp.kernel
+def _butterfly(data: wp.array(dtype=wp.vec2d, ndim=2), half: int, axis: int, twiddles: wp.array(dtype=wp.vec2d)):
     row, pair = wp.tid()
     j = pair % half
     a = (pair / half) * (2 * half) + j
     b = a + half
-    angle = direction * wp.float64(math.pi) * wp.float64(j) / wp.float64(half)
-    c, s = wp.cos(angle), wp.sin(angle)
+    w = twiddles[half + j]
+    c, s = w[0], w[1]
     u = wp.vec2d()
     v = wp.vec2d()
     if axis == 1:
@@ -100,13 +113,15 @@ def noise(n, beta, seed):
     a = wp.empty((n, n), dtype=wp.vec2d, device=DEVICE)
     b = wp.empty_like(a)
     wp.launch(_white, (n, n), inputs=[a, seed, n], device=DEVICE)
+    twiddles = wp.zeros(n, dtype=wp.vec2d, device=DEVICE)
     for direction in (-1.0, 1.0):
+        wp.launch(_twiddles, n, inputs=[twiddles, direction], device=DEVICE)
         for axis in (1, 0):
             wp.launch(_reverse, (n, n), inputs=[a, b, n.bit_length() - 1, axis], device=DEVICE)
             a, b = b, a
             half = 1
             while half < n:
-                wp.launch(_butterfly, (n, n // 2), inputs=[a, half, axis, direction], device=DEVICE)
+                wp.launch(_butterfly, (n, n // 2), inputs=[a, half, axis, twiddles], device=DEVICE)
                 half *= 2
         if direction < 0:
             wp.launch(_spectrum, (n, n), inputs=[a, n, beta], device=DEVICE)

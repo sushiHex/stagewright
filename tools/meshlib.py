@@ -59,9 +59,9 @@ class MeshBuilder:
         self._n = 0
         self._has_uv = False
 
-    def add(self, points, faces, crease_deg=35.0, tile=None, uv=None):
+    def add(self, points, faces, crease_deg=35.0, tile=None, uv=None, origin=(0.0, 0.0, 0.0)):
         points = np.asarray(points, float)
-        normals, generated_uv = compute.corners(points, faces, crease_deg, tile if uv is None else None)
+        normals, generated_uv = compute.corners(points, faces, crease_deg, tile if uv is None else None, origin)
         self.normals.append(normals)
         if uv is None:
             uv = generated_uv
@@ -145,23 +145,14 @@ def disc(cx, cy, z_top, z_bot, radius, n=128):
     """Closed cylinder slab (top n-gon, side band, bottom n-gon)."""
     pts = compute.rings((cx, cy, 0.), (0., 0., 1.), [radius, radius],
                         [z_top, z_bot], n, xy=True).reshape(-1, 3)
-    faces = [list(range(n)), list(range(2 * n - 1, n - 1, -1))]
-    for j in range(n):
-        j2 = (j + 1) % n
-        faces.append([n + j, n + j2, j2, j])
-    return pts, faces
+    return pts, [list(range(n)), list(range(2 * n - 1, n - 1, -1))] + compute.loft_faces(2, n, True, True)
 
 
 def annulus(cx, cy, z_top, z_bot, r_in, r_out, n=128):
     """Flat ring with inner and outer side bands."""
     pts = compute.rings((cx, cy, 0.), (0., 0., 1.), [r_in, r_in, r_out, r_out],
                         [z_bot, z_top, z_top, z_bot], n, xy=True).reshape(-1, 3)
-    faces = []
-    for i in range(3):
-        for j in range(n):
-            j2 = (j + 1) % n
-            faces.append([(i + 1) * n + j, (i + 1) * n + j2, i * n + j2, i * n + j])
-    return pts, faces
+    return pts, compute.loft_faces(4, n, True, True)
 
 
 def signed_volume(points, faces):

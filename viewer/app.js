@@ -111,6 +111,7 @@ async function connect() {
     connection(false, 'Disconnected');
     return;
   }
+  const stopped = label => { connecting = false; connection(false, label); };
   connecting = true;
   showError(null);
   connection(false, 'Connecting');
@@ -125,8 +126,7 @@ async function connect() {
         fitStreamResolution: false,
         onStart(message) {
           if (message.status === 'error' || message.status === 'canceled') {
-            connecting = false;
-            connection(false, 'Connection failed');
+            stopped('Connection failed');
             showError(message.info || 'Stream connection failed.');
             return;
           }
@@ -139,13 +139,12 @@ async function connect() {
         onCustomEvent(message) {
           if (message?.event_type === 'state') receive(message.payload);
         },
-        onStop() { connecting = false; connection(false, 'Disconnected'); },
-        onTerminate() { connecting = false; connection(false, 'Disconnected'); }
+        onStop() { stopped('Disconnected'); },
+        onTerminate() { stopped('Disconnected'); }
       }
     });
   } catch (error) {
-    connecting = false;
-    connection(false, 'Connection failed');
+    stopped('Connection failed');
     showError(error);
   }
 }
