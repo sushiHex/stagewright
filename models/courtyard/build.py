@@ -53,10 +53,7 @@ def view(output):
     camera.AddTransformOp().Set(Gf.Matrix4d().SetLookAt(
         Gf.Vec3d(88, -110, 65), Gf.Vec3d(0, 2, -1), Gf.Vec3d(0, 0, 1)).GetInverse())
     UsdGeom.Scope.Define(stage, "/Render")
-    product, color = color_product(stage, "/Render/Review", camera.GetPath(), (1920, 1080), 128)
-    prim = product.GetPrim()
-    prim.CreateAttribute("deviceIds", Sdf.ValueTypeNames.UIntArray).Set([0])
-    prim.CreateAttribute("omni:rtx:pt:samplesPerIteration", Sdf.ValueTypeNames.Int).Set(4)
+    _, color = color_product(stage, "/Render/Review", camera.GetPath(), (1920, 1080), 128, batch=4)
     color.GetPrim().CreateAttribute("omni:rtx:aov", Sdf.ValueTypeNames.Opaque)
     stage.GetRootLayer().documentation = "COURTYARD. Rebuilt scene with a fixed display camera."
     return _export(stage, output, destination, layers)

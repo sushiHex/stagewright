@@ -10,12 +10,12 @@ from .site_assets import COLORS as SITE_COLORS, label_geometry
 COLORS = dict(SITE_COLORS)
 COLORS["glazing"] = ((0.22, 0.34, 0.39), 0.20, 0.12)
 CFG = {
-    "west_hall": {"x_bounds": [-36.5, -28.5], "y_bounds": [-9.0, 18.0], "eave_z": 7.15},
-    "east_hall": {"x_bounds": [28.5, 36.5], "y_bounds": [-9.0, 18.0], "eave_z": 6.8},
-    "north_gallery": {"deck_z": 5.72, "y_bounds": [23.05, 25.45], "x_bounds": [-33.2, 33.2]},
-    "saves": {"5": "05_fabrication.usda", "6": "06_metrology.usda",
-              "7": "07_control_gallery.usda", "8": "08_logistics.usda"},
+    "west_hall": {"x_bounds": [-36.5, -28.5], "y_bounds": [-9.0, 18.0]},
+    "east_hall": {"x_bounds": [28.5, 36.5]},
+    "north_gallery": {"deck_z": 5.72},
 }
+SAVES = {4: "04_workshop.usda", 5: "05_fabrication.usda", 6: "06_metrology.usda",
+         7: "07_control_gallery.usda", 8: "08_logistics.usda"}
 EXT = "/World/Expansion"
 
 
@@ -134,8 +134,7 @@ def begin(output, number, slug, title, program):
 def save_pass(stage, number, title, change):
     """Save the additive layer and compose the complete static state."""
     stage.GetRootLayer().Save()
-    previous = "04_workshop.usda" if number == 5 else CFG["saves"][str(number-1)]
-    filename = CFG["saves"][str(number)]
+    previous, filename = SAVES[number - 1], SAVES[number]
     layer_path = Path(stage.GetRootLayer().realPath)
     composed = fresh(layer_path.parent.parent / "saves" / filename)
     composed.GetRootLayer().subLayerPaths = [f"../layers/{layer_path.name}", "./"+previous]

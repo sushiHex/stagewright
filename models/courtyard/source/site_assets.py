@@ -256,6 +256,13 @@ class SiteAssets:
                     rel.SetTargets([Sdf.Path(root + "/Looks/" + name)])
         layer.Save()
 
+    def use_local_kit(self, stage):
+        """Over the site save, point each bollard at the localized kit."""
+        for side in (-1, 1):
+            for i in range(8):
+                prim = stage.OverridePrim(f"/World/Site/Bollards/B{side+1}_{i}")
+                prim.GetReferences().AddReference("../assets/kit_v2.usda", "/World/Bollard")
+
     def railing(self, stage, path, a, b, height=1.1):
         a, b = np.array(a, float), np.array(b, float)
         count = max(1, math.ceil(np.linalg.norm(b-a)/1.5))

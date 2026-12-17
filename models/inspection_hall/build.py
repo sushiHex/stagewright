@@ -31,10 +31,7 @@ def static_hall(output, assets):
     root = "/World/StaticHall"
     xform(stage, root).SetCustomDataByKey("role", "Fixed architecture; no pedestrian, load or structural simulation")
     # Repair kit namespaces using the supplied localization helper, preserving the site save.
-    for side in (-1, 1):
-        for i in range(8):
-            p = stage.OverridePrim(f"/World/Site/Bollards/B{side+1}_{i}")
-            p.GetReferences().AddReference("../assets/kit_v2.usda", "/World/Bollard")
+    assets.use_local_kit(stage)
     for side in (-1, 1):
         s = "West" if side < 0 else "East"
         x = side*12.6

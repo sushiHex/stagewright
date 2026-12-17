@@ -11,6 +11,7 @@
 # tools/render.py uses.
 import argparse
 import contextlib
+import json
 import re
 import subprocess
 import sys
@@ -147,13 +148,22 @@ def _render(frames, res, spp, out_dir, max_steps, scene, product, fps, count, su
 
     render_res = tuple(size * supersample for size in res)
     with stills.override_layer(scene, [product], render_res, spp, ghost=False, qc=False,
-                              out_dir=out_dir, sample_batch=sample_batch) as layer:
+                              out_dir=out_dir, sample_batch=sample_batch) as layer, contextlib.ExitStack() as cleanup:
         product = f"/Render/{product}"
         # Warm-up poses are discarded. Loop guards repeat the first two poses after one full
         # cycle for a photometric seam check, and are deliberately outside the numeric sequence.
         schedule = [(f, f"{f:04d}.png") for f in frames]
         if loop and frames == list(range(count)):
             schedule += [(f, f"_loop_{f:04d}.png") for f in range(min(2, count))]
+        poses = None
+        if snapshot_poses:
+            # Sample every pose in one author process before the renderer starts,
+            # and before render overrides can change source timing.
+            temporary = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="_poses_", dir=out_dir)))
+            poses = [temporary / f"pose_{index}.usda" for index in range(len(schedule))]
+            subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("sample_transforms.py")),
+                            str(scene), "--render-layer", str(layer.resolve())], check=True, text=True,
+                           input=json.dumps([[str(pose), frame / fps] for pose, (frame, _) in zip(poses, schedule)]))
         read_pixels = None
         if supersample > 1:
             downsampler = RGBDownsampler(supersample)
@@ -171,17 +181,11 @@ def _render(frames, res, spp, out_dir, max_steps, scene, product, fps, count, su
                 print(f"{label} {frame} -> {destination}", flush=True)
 
         with rt.open_renderer() as rtx, ImageCodec() as codec:
-            if snapshot_poses:
-                # Sample in the author process before render overrides can change source timing.
-                with tempfile.TemporaryDirectory(prefix="_poses_", dir=out_dir) as temporary:
-                    for index, (frame, filename) in enumerate(schedule):
-                        pose = Path(temporary) / f"pose_{index}.usda"
-                        subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("sample_transforms.py")),
-                                        str(scene), str(pose), "--seconds", str(frame / fps),
-                                        "--render-layer", str(layer.resolve())], check=True)
-                        with rt.loaded_scene(rtx, "pose", pose):
-                            rtx.reset(0.0)
-                            capture(rtx, codec, frame, filename, 1)
+            if poses is not None:
+                for pose, (frame, filename) in zip(poses, schedule):
+                    with rt.loaded_scene(rtx, "pose", pose):
+                        rtx.reset(0.0)
+                        capture(rtx, codec, frame, filename, 1)
             else:
                 warm = [(f, None) for f in warmup_frames(frames[0], count, loop)]
                 with rt.loaded_scene(rtx, "motion", layer) as loaded:

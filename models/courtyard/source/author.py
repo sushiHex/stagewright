@@ -54,11 +54,7 @@ def hinge(stage, name, body0, body1, p0, p1, limits=None):
 def spine(assets):
     assets.localize_kit()
     stage = assets.new_stage("layers/02_spine.usda")
-    for side in [-1,1]:
-        for i in range(8):
-            prim = stage.OverridePrim(f"/World/Site/Bollards/B{side+1}_{i}")
-            prim.GetReferences().ClearReferences()
-            prim.GetReferences().AddReference("../assets/kit_v2.usda", "/World/Bollard")
+    assets.use_local_kit(stage)
     root = "/World/Spine"
     box(stage, root+"/ServiceBase", (0,12.8,.12), (27,6.6,.24), "lightConcrete")
     box(stage, root+"/ServiceVolume", (0,13.4,2.7), (25,5.6,5.4), "concrete")
