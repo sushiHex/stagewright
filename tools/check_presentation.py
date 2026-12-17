@@ -24,6 +24,12 @@ def bound_corners(cache, prim):
     return [Gf.Vec3d(*point) for point in itertools.product(*zip(low, high))]
 
 
+def project(points, projection):
+    """Homogeneous clip coordinates and normalized screen positions of world points."""
+    clip = np.asarray([(*point, 1.0) for point in points]) @ projection
+    return clip, clip[:, :2] / clip[:, 3, None]
+
+
 def check_orbit(positions, matrices, targets, config):
     """One full tour with unique views and continuous motion through its moving join."""
     count = config["frames"]
@@ -40,14 +46,13 @@ def check_orbit(positions, matrices, targets, config):
     require(np.ptp(np.linalg.norm(relative, axis=1)) > 200
             and np.ptp(positions[:, 2]) > 150 and np.ptp(targets[:, 1]) > 200,
             "Tour lost its changing distance, crane motion or environment-led aim")
-    for label, points in (("eye", positions), ("aim", targets)):
+    for label, index, points in (("eye", 0, positions), ("aim", 1, targets)):
         steps = np.linalg.norm(np.diff(points, axis=0), axis=1)
         require(np.all(steps > 1e-6), f"Tour {label} pauses on an encoded pose")
         # Check the analytic curve from both sides of the wrap, independently of
         # the exact closure matrix. This catches a closed path with a velocity pop.
         h = 0.001
-        sample = lambda f: build_present.orbit_pose(f)[0 if label == "eye" else 1]
-        left2, left, join, right, right2 = (sample(f) for f in (-2*h, -h, 0, h, 2*h))
+        left2, left, join, right, right2 = (build_present.orbit_pose(f)[index] for f in (-2*h, -h, 0, h, 2*h))
         require(np.allclose((join-left)/h, (right-join)/h, atol=0.001, rtol=0),
                 f"Tour {label} velocity jumps at the loop boundary")
         require(np.allclose((join-2*left+left2)/h**2, (right2-2*right+join)/h**2,
@@ -116,8 +121,7 @@ def check_motion(stage, name, config, pose_at):
             # Bound the body's screen footprint so environment context cannot
             # silently regress to a tight product orbit.
             projection = np.asarray(optics.frustum.ComputeViewMatrix() * optics.frustum.ComputeProjectionMatrix())
-            clip = np.asarray([(*point, 1.0) for point in corners]) @ projection
-            screen = clip[:, :2] / clip[:, 3, None]
+            _, screen = project(corners, projection)
             footprint = np.ptp(screen, axis=0) / 2
             require(np.all(footprint <= config["max_body_frame"]),
                     f"Tour environment framing too tight at frame {frame}: {footprint}")
@@ -125,8 +129,7 @@ def check_motion(stage, name, config, pose_at):
                 feature = "Nozzle" if frame == 0 else "CollectorFace"
                 prim = stage.GetPrimAtPath(f"/World/WindTunnel/Geometry/Tunnel/{feature}")
                 require(bool(prim), f"Missing environment feature: {feature}")
-                feature_clip = np.asarray([(*p, 1.0) for p in bound_corners(bounds, prim)]) @ projection
-                feature_screen = feature_clip[:, :2] / feature_clip[:, 3, None]
+                feature_clip, feature_screen = project(bound_corners(bounds, prim), projection)
                 require(np.all(feature_clip[:, 3] > 0) and np.max(np.abs(feature_screen)) <= 0.95,
                         f"Tour establishing view crops {feature}")
         positions.append(eye.copy())
@@ -163,8 +166,8 @@ def check(path):
             "Stage start/end time does not contain the exact authored motion ranges")
     for name, config, pose_at in motions:
         check_motion(stage, name, config, pose_at)
-        build_present.check_dolly(path, name, config)
-    build_present.check_stilts(path)
+        build_present.check_dolly(stage, name, config)
+    build_present.check_stilts(stage)
     print("PASS: both presentation motions and clearances")
 
 

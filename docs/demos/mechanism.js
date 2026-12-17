@@ -191,5 +191,6 @@ film.addEventListener('error',()=>{
 function frame(now,metadata){drawMotion(metadata.mediaTime);film.requestVideoFrameCallback(frame);}
 if(film.requestVideoFrameCallback)film.requestVideoFrameCallback(frame);
 showBuild(0,false);
-document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimer();film.pause();running=false;icon();}});
-window.addEventListener('pagehide',()=>{clearTimer();film.pause();running=false;icon();});
+function halt(){clearTimer();film.pause();running=false;icon();}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)halt();});
+window.addEventListener('pagehide',halt);

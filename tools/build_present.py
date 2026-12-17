@@ -402,12 +402,11 @@ def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
     return path
 
 
-def check_dolly(path, camera_name="Dolly", config=None):
+def check_dolly(stage, camera_name="Dolly", config=None):
     """Refuse a dolly path that comes within min_clearance of any gprim's world box, environment or
     props. A box is conservative: it also keeps the camera out of the nozzle and collector ducts."""
     from pxr import Usd, UsdGeom
 
-    stage = Usd.Stage.Open(str(path))
     cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_, UsdGeom.Tokens.render])
     boxes = []
     for prim in stage.Traverse():
@@ -443,12 +442,11 @@ def check_dolly(path, camera_name="Dolly", config=None):
         print(f"{camera_name}: interpolated-position clearance bound {lower_bound:.1f} cm")
 
 
-def check_stilts(path, margin=2.0):
+def check_stilts(stage, margin=2.0):
     """Refuse Ahmed stilt base plates that touch a belt unit's frame or slot (they must stand on bare
     turntable), or that leave the turntable."""
     from pxr import Usd, UsdGeom
 
-    stage = Usd.Stage.Open(str(path))
     cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_, UsdGeom.Tokens.render])
     belts = []
     for name in ("RollingRoadPlates", "RollingRoadSlot", "WheelBeltFrames", "WheelBeltSlots"):
@@ -486,6 +484,9 @@ if __name__ == "__main__":
     for mode in SCENES:
         path = build(mode, args.asset, MODEL if args.out is None else args.out, args.lod)
         if mode == "reference":
-            check_dolly(path)
-            check_dolly(path, "Orbit360", ORBIT)
-            check_stilts(path)
+            from pxr import Usd
+
+            stage = Usd.Stage.Open(str(path))
+            check_dolly(stage)
+            check_dolly(stage, "Orbit360", ORBIT)
+            check_stilts(stage)

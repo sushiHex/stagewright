@@ -811,7 +811,7 @@ def camera_times(prim):
     return sorted(times)
 
 
-def check_cameras(stage, parts, car, dom_lo, dom_hi):
+def check_cameras(stage, parts, car):
     from pxr import Gf, Sdf, Usd, UsdGeom
 
     md.append("\n## 5. Blueprint cameras\n")
@@ -1158,7 +1158,7 @@ def main():
     dom_lo, dom_hi = check_domain(stage)
     parts = check_environment(stage, dom_lo, dom_hi)
     car = check_car(stage, parts, dom_lo, dom_hi)
-    check_cameras(stage, parts, car, dom_lo, dom_hi)
+    check_cameras(stage, parts, car)
     check_references()
     write_report(car)
     fails = [c for c, s, _ in results if s == "FAIL"]
