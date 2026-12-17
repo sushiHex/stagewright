@@ -14,10 +14,9 @@ import time
 import urllib.parse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gpu_work import GpuPacer
+from project_paths import ROOT
 
 os.environ.setdefault("OVRTX_SKIP_USD_CHECK", "1")
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -128,6 +127,12 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
     def revision(value):
         return value if type(value) is int and value in available else None
 
+    def inactive(transport_error, *codes):
+        """An expected transport refusal: invalid stream state, or one of the extra codes."""
+        text = str(transport_error)
+        return (transport_error.status == ovstream.ApiStatus.INVALID_STATE
+                or any(code in text for code in ("NVST_R_INVALID_STATE", *codes)))
+
     try:
         while True:
             gpu.check()
@@ -139,10 +144,10 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
             if now - polled > .25:
                 polled = now
                 revision_dir = (publications / "revisions").resolve()
-                available = {int(path.stem): path.resolve()
+                available = {int(path.stem): real
                     for path in sorted(revision_dir.glob("*.usdz"))
                     if path.stem.isascii() and path.stem.isdigit()
-                    and path.resolve().parent == revision_dir and path.is_file()}
+                    and (real := path.resolve()).parent == revision_dir and path.is_file()}
                 state["revisions"] = [{"revision": number, "scene": f"revisions/{path.name}"}
                                       for number, path in sorted(available.items())]
                 latest = None
@@ -276,7 +281,6 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
                         try:
                             frame = rt.frame_of(result, metadata["product"])
                             if frame is not None:
-                                delivered = False
                                 if metadata["var"] not in frame.render_vars:
                                     raise ValueError("the frame has no streaming image")
                                 # stream_video copies into server-owned storage before return.
@@ -288,13 +292,9 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
                                         video = ovstream.VideoFrame.from_dlpack(mapped)
                                         try:
                                             server.stream_video(video)
-                                            delivered = True
+                                            valid = True
                                         except ovstream.OvstreamError as transport_error:
-                                            delivered = False
-                                            expected = (transport_error.status == ovstream.ApiStatus.INVALID_STATE
-                                                or "NVST_R_INVALID_STATE" in str(transport_error)
-                                                or "NVST_R_FRAME_DROPPED" in str(transport_error))
-                                            if not expected:
+                                            if not inactive(transport_error, "NVST_R_FRAME_DROPPED"):
                                                 raise
                                     finally:
                                         video = None
@@ -302,7 +302,6 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
                                             mapped.unmap()
                                         finally:
                                             del mapped
-                                valid = delivered
                         except Exception as frame_error:
                             error = str(frame_error)
                         finally:
@@ -330,8 +329,7 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
                 try:
                     messenger.send("state", state)
                 except ovstream.OvstreamError as transport_error:
-                    if (transport_error.status != ovstream.ApiStatus.INVALID_STATE
-                            and "NVST_R_INVALID_STATE" not in str(transport_error)):
+                    if not inactive(transport_error):
                         raise
                 sent_state = now
             time.sleep(.005)

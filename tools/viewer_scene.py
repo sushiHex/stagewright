@@ -70,10 +70,7 @@ def prepare(source: Path, destination: Path, width=960, height=540, spp=16):
         camera.AddTransformOp().Set(Gf.Matrix4d().SetLookAt(eye, center, up).GetInverse())
         camera_path = camera.GetPath()
 
-    product, color = color_product(stage, "/StagewrightView/Render", camera_path, (width, height), spp)
-    prim = product.GetPrim()
-    prim.CreateAttribute("deviceIds", Sdf.ValueTypeNames.UIntArray).Set([0])
-    prim.CreateAttribute("omni:rtx:pt:samplesPerIteration", Sdf.ValueTypeNames.Int).Set(math.gcd(spp, 4))
+    product, color = color_product(stage, "/StagewrightView/Render", camera_path, (width, height), spp, batch=4)
     color_aov = color.GetPrim().CreateAttribute("omni:rtx:aov", Sdf.ValueTypeNames.Opaque)
     bgra = UsdRender.Var.Define(stage, f"{product.GetPath()}/BGRA")
     bgra.CreateSourceNameAttr("BgraColor")

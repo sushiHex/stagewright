@@ -7,7 +7,7 @@ def build(output):
         "Receive stock, cut and machine it, then assemble full-size roof cassettes outside the moving court.")
     west=CFG["west_hall"]
     x0,x1=west["x_bounds"]
-    y0,y1=west["y_bounds"]
+    y0=west["y_bounds"][0]
     b.box(r+"/Foundation",(-32.5,4.5,-.12),(8,27,.26),"lightConcrete")
     b.box(r+"/EntryApron",(-32.5,-12.1,-.12),(8,6.2,.26),"concrete")
     # A short raised walk crosses the existing low terrace steps at the south.

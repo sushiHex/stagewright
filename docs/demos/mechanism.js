@@ -15,14 +15,18 @@ const [anchorX, anchorY] = physicsData.motor_anchor;
 svgAttributes('motor-origin', {cx: anchorX, cy: anchorY});
 svgAttributes('motor-letter', {x: anchorX, y: anchorY});
 
+const samples = physicsData.frames;
+const chartX = i => 24 + i * 260 / (samples.length - 1);
+const chartY = angle => 206 - angle * 70 / physicsData.target;
+const tracePoints = {};
+for(const key of ['on', 'off']){
+  tracePoints[key] = samples.map((pose, i) => chartX(i) + ',' + chartY(pose[key]));
+}
+
 function updatePhysics(frame){
-  const samples = physicsData.frames;
   const sample = samples[frame];
-  const chartX = i => 24 + i * 260 / (samples.length - 1);
-  const chartY = angle => 206 - angle * 70 / physicsData.target;
   for(const [id, key] of [['powered-trace', 'on'], ['control-trace', 'off']]){
-    const points = samples.slice(0, frame + 1).map((pose, i) => [chartX(i), chartY(pose[key])]);
-    svgAttributes(id, {points: points.join(' ')});
+    svgAttributes(id, {points: tracePoints[key].slice(0, frame + 1).join(' ')});
   }
   svgAttributes('powered-dot', {cx: chartX(frame), cy: chartY(sample.on)});
   svgAttributes('physics-cursor', {x1: chartX(frame), x2: chartX(frame)});
@@ -36,8 +40,9 @@ function updatePhysics(frame){
   for(const id of ['velocity-case', 'velocity-line', 'velocity-origin']){
     document.getElementById(id).style.visibility = visible ? 'visible' : 'hidden';
   }
-  svgAttributes('velocity-case', {x1, y1, x2, y2});
-  svgAttributes('velocity-line', {x1, y1, x2, y2});
+  for(const id of ['velocity-case', 'velocity-line']){
+    svgAttributes(id, {x1, y1, x2, y2});
+  }
   svgAttributes('velocity-origin', {cx: x1, cy: y1});
   for(const id of ['motor-case', 'motor-arc']){
     svgAttributes(id, {points: sample.arc.join(' ')});

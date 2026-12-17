@@ -1,4 +1,5 @@
 """Prepare local review/source archives from explicit first-party paths only."""
+import functools
 import hashlib
 import json
 import shutil
@@ -10,6 +11,7 @@ from output_files import replacement
 from project_paths import ROOT, MODEL, PUBLIC_STILLS, MOTION_SETTINGS
 
 OUT = ROOT / "build" / "share"
+digest = functools.cache(file_sha256)  # both archives share the review files
 MEDIA = [MODEL / "media" / f"{name}.jpg" for name in PUBLIC_STILLS]
 MEDIA += [MODEL / "media" / f"{name.lower()}.mp4" for name in MOTION_SETTINGS]
 MODEL_DOCS = [MODEL / "docs" / name for name in ("assets.md", "fit-check.md", "guide.md")]
@@ -85,7 +87,7 @@ def public_name(path):
 def archive(name, paths, expected):
     files = {public_name(path): path for path in paths}
     generated = {"index.html": INDEX.encode(), "share_note.txt": NOTE.encode()}
-    hashes = {entry: file_sha256(path) for entry, path in files.items()}
+    hashes = {entry: digest(path) for entry, path in files.items()}
     for path, checksum in expected.items():
         entry = path.relative_to(ROOT).as_posix()
         if entry in hashes and hashes[entry] != checksum:
@@ -125,7 +127,7 @@ def main():
     movie = MODEL / "media" / "orbit360.mp4"
     scene = MODEL / "scenes" / "present.usda"
     expected = {movie: record["video_sha256"], scene: record["scene_sha256"]}
-    if file_sha256(scene) != expected[scene]:
+    if digest(scene) != expected[scene]:
         raise RuntimeError("Loop verification is stale for the current scene")
     if not (ROOT / "LICENSE").read_text().startswith("MIT License\n"):
         raise RuntimeError("Expected the selected MIT licence")

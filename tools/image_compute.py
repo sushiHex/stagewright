@@ -115,7 +115,8 @@ class RGBDownsampler:
             stream = wp.get_stream(shared.device)
             output = self._launch(shared, stream)
             wp.synchronize_stream(stream)
-            return np.array(output.numpy(), copy=True, order="C")
+            # numpy() of a CUDA array is already an owned contiguous host copy.
+            return output.numpy()
         except BaseException as error:
             # Keep diagnostic locations without retaining mapped views in lower
             # launch/conversion/readback frames after the mapping is released.
