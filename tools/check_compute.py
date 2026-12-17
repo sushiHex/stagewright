@@ -70,12 +70,7 @@ def check_sampling():
     np.testing.assert_array_equal(same, pixels)
     assert not np.shares_memory(same, rgba) and same.flags.c_contiguous
     for bad, factor in ((pixels, 0), (pixels, True), (pixels[:3], 2)):
-        try:
-            downsample_rgb(bad, factor)
-        except (TypeError, ValueError):
-            pass
-        else:
-            raise AssertionError("Invalid downsample request accepted")
+        np.testing.assert_raises((TypeError, ValueError), downsample_rgb, bad, factor)
 
     workspace = RGBDownsampler(2)
     first = workspace(rgba)
@@ -160,16 +155,11 @@ def check_codecs():
     assert metadata.num_frames == 24 and metadata.average_fps == 24
     frames = decoder.get_batch_frames_by_index([0, 1, 22, 23])
     assert len(frames) == 4
-    for frame, expected in zip(frames, (colors[0], colors[1], colors[0], colors[1])):
+    for frame, expected in zip(frames, colors * 2):
         memory = (ctypes.c_uint8 * frame.framesize()).from_address(frame.GetPtrToPlane(0))
         pixels = np.ndarray(frame.shape, dtype=np.uint8, buffer=memory, strides=frame.strides)
         np.testing.assert_allclose(pixels.mean((0, 1)), expected, atol=3)
-    try:
-        encode_mp4([paths[0], OUT / "missing.png"], OUT / "colors.mp4", 24)
-    except FileNotFoundError:
-        pass
-    else:
-        raise AssertionError("Missing frame was accepted")
+    np.testing.assert_raises(FileNotFoundError, encode_mp4, [paths[0], OUT / "missing.png"], OUT / "colors.mp4", 24)
     assert output.is_file() and not output.with_suffix(".partial.mp4").exists()
 
 
@@ -182,12 +172,7 @@ def check_sample_batches():
             assert 1 <= batch <= min(budget, limit) and budget % batch == 0
     assert rendering.iteration_samples(0, 4) is None
     for budget, limit in ((-1, 4), (64, 0), (64, -1)):
-        try:
-            rendering.iteration_samples(budget, limit)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("Invalid sample budget/batch accepted")
+        np.testing.assert_raises(ValueError, rendering.iteration_samples, budget, limit)
     options = dict(scene=rendering.DEFAULT_SCENE, products=["Hero", "Main"], res=(320, 180),
                    ghost=False, qc=False, out_dir=OUT / "sample_settings")
     text = rendering.write_override(**options, spp=6, sample_batch=4).read_text()
@@ -205,26 +190,19 @@ def check_motion_routes():
     from unittest.mock import patch
     import render_motion as motion
 
+    def rejects(argv):
+        with contextlib.redirect_stderr(io.StringIO()), np.testing.assert_raises(SystemExit) as caught:
+            motion.parse_args(argv)
+        assert caught.exception.code == 2
+
     custom = OUT / "private_fixture" / "present.usda"
-    with contextlib.redirect_stderr(io.StringIO()):
-        try:
-            motion.parse_args(["--scene", str(custom), "--no-render", "--encode"])
-        except SystemExit as error:
-            assert error.code == 2
-        else:
-            raise AssertionError("Custom scene accepted the public frame directory")
+    rejects(["--scene", str(custom), "--no-render", "--encode"])   # a custom scene needs its own --out
     orbit = motion.parse_args(["--product", "Orbit360", "--no-render", "--encode"])
     assert (orbit.count, orbit.fps, orbit.loop) == (360, 24, True)
     assert orbit.out == motion.frame_directory("Orbit360")
-    for product in ("Dolly", "Orbit360"):
-        with contextlib.redirect_stderr(io.StringIO()):
-            try:
-                motion.parse_args(["--scene", str(custom), "--product", product,
-                                   "--out", str(motion.frame_directory(product)), "--no-render", "--encode"])
-            except SystemExit as error:
-                assert error.code == 2
-            else:
-                raise AssertionError("Custom scene accepted a built-in public frame directory")
+    for product in ("Dolly", "Orbit360"):   # nor may it name a built-in public frame directory
+        rejects(["--scene", str(custom), "--product", product,
+                 "--out", str(motion.frame_directory(product)), "--no-render", "--encode"])
     alternate = motion.parse_args(["--scene", str(custom), "--product", "Orbit360", "--count", "8",
                                     "--fps", "30", "--loop", "--out", str(OUT / "custom_orbit"),
                                     "--no-render", "--encode"])

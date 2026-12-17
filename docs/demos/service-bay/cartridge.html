@@ -14,27 +14,27 @@
 <button aria-pressed="true">Assembly</button><button aria-pressed="false">Shroud</button><button aria-pressed="false">Impeller</button><button aria-pressed="false">Shaft</button><button aria-pressed="false">Bearing</button><button aria-pressed="false">Carrier</button>
 </div></main>
 <script>
-const parts=[
- ['Shroud','Silver marks the replacement sector.'],
- ['Impeller','Nine swept blades fit around a bored hub.'],
- ['Shaft','The stepped journal carries the inner race.'],
- ['Bearing','The open outer race exposes ten balls.'],
- ['Carrier','The cut face reveals the bearing seat.']
-];
+const notes={
+ Shroud:'Silver marks the replacement sector.',
+ Impeller:'Nine swept blades fit around a bored hub.',
+ Shaft:'The stepped journal carries the inner race.',
+ Bearing:'The open outer race exposes ten balls.',
+ Carrier:'The cut face reveals the bearing seat.'
+};
 const video=document.querySelector('video'),image=document.querySelector('#detail');
+const label=document.querySelector('#part'),note=document.querySelector('#note');
 const buttons=[...document.querySelectorAll('button')];
 let resume=false;
-buttons.forEach((button,index)=>button.addEventListener('click',()=>{
+buttons.forEach(button=>button.addEventListener('click',()=>{
  if(button.getAttribute('aria-pressed')==='true')return;
  if(!video.hidden){resume=!video.paused;video.pause()}
  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
- const part=parts[index-1];
- video.hidden=!!part;image.hidden=!part;
- document.querySelector('#part').textContent=button.textContent;
- const note=document.querySelector('#note');
- note.hidden=!part;
- if(part){
-  note.textContent=part[1];image.alt=part.join('. ');image.src='cartridge-'+part[0].toLowerCase()+'.png';
+ const name=button.textContent,text=notes[name];
+ video.hidden=!!text;image.hidden=!text;
+ label.textContent=name;
+ note.hidden=!text;
+ if(text){
+  note.textContent=text;image.alt=name+'. '+text;image.src='cartridge-'+name.toLowerCase()+'.png';
  }else if(resume){video.play().catch(()=>{})}
 }));
 document.addEventListener('visibilitychange',()=>{if(document.hidden){resume=false;video.pause()}});

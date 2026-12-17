@@ -552,8 +552,7 @@ def build_parts(tiles):
     def part(group, name, mat, *geoms, crease=35.0, tile=None, origin=(0.0, 0.0, 0.0)):
         mb = ml.MeshBuilder()
         for pts, faces in geoms:
-            uv = None if tile is None else ml.box_uv(pts, faces, tile, origin)
-            mb.add(pts, faces, crease, uv=uv)
+            mb.add(pts, faces, crease, tile=tile, origin=origin)
         parts[group][name] = (mb, mat)
 
     # Floor: slab, test-section inset, turntable with seams, rolling road, centreline.

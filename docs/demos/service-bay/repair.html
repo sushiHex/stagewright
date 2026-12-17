@@ -22,13 +22,18 @@
 const profiles=JSON.parse(document.querySelector('#samples').textContent);
 const video=document.querySelector('video');
 const phases=[[0,'Approach'],[18,'Scan used sector'],[37,'Retract probe'],[53,'Withdraw sector'],[66,'Shift carriers'],[85,'Seat replacement'],[102,'Approach'],[120,'Scan replacement'],[139,'Repair checked']];
+const field=id=>document.getElementById(id),phase=field('phase');
+const traces=[[profiles[0],18,field('before'),field('old')],[profiles[1],120,field('after'),field('new')]];
+let shown;
 function display(seconds){
  const frame=Math.floor(seconds*16+.00001);
- document.querySelector('#phase').textContent=phases.filter(([start])=>start<=frame).at(-1)[1];
- for(const [i,start,value,line] of [[0,18,'before','old'],[1,120,'after','new']]){
-  const points=profiles[i].slice(0,Math.max(0,frame-start+1));
-  document.getElementById(value).textContent=points.length?Math.max(...points)+' mm':'Pending';
-  document.getElementById(line).setAttribute('points',points.map((v,k)=>(10*k)+','+(31-v/10)).join(' '));
+ if(frame===shown)return;
+ shown=frame;
+ phase.textContent=phases.filter(([start])=>start<=frame).at(-1)[1];
+ for(const [profile,start,value,line] of traces){
+  const points=profile.slice(0,Math.max(0,frame-start+1));
+  value.textContent=points.length?Math.max(...points)+' mm':'Pending';
+  line.setAttribute('points',points.map((v,k)=>(10*k)+','+(31-v/10)).join(' '));
  }
 }
 followVideo(video,display);

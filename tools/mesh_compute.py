@@ -1,4 +1,5 @@
 """Warp kernels for mesh points, topology, corner normals and UVs."""
+import itertools
 import math
 
 import numpy as np
@@ -71,15 +72,15 @@ def _uv(p: wp.array(dtype=wp.vec3d), ids: wp.array(dtype=int), cf: wp.array(dtyp
     output[c] = wp.vec2d(point[a] / tile[0], point[b] / tile[1])
 
 
+def _offsets(counts):
+    return np.concatenate(([0], np.cumsum(counts))).astype(np.int32)
+
+
 def corners(points, faces, crease_deg=None, tile=None, origin=(0., 0., 0.)):
-    ids, cf, offsets = [], [], [0]
-    incident = [[] for _ in points]
-    for f, face in enumerate(faces):
-        ids.extend(face)
-        cf.extend([f] * len(face))
-        offsets.append(len(ids))
-        for v in face:
-            incident[v].append(f)
+    counts = np.fromiter(map(len, faces), np.int32, len(faces))
+    ids = np.fromiter(itertools.chain.from_iterable(faces), np.int32, int(counts.sum()))
+    cf = np.repeat(np.arange(len(faces), dtype=np.int32), counts)
+    offsets = _offsets(counts)
     p = vectors(points)
     index = wp.array(ids, dtype=int, device=DEVICE)
     corner_faces = wp.array(cf, dtype=int, device=DEVICE)
@@ -88,12 +89,9 @@ def corners(points, faces, crease_deg=None, tile=None, origin=(0., 0., 0.)):
     wp.launch(_face_normals, len(faces), inputs=[p, fo, index, wp.vec3d(), fn], device=DEVICE)
     normals, uv = None, None
     if crease_deg is not None:
-        io, ii = [0], []
-        for face_ids in incident:
-            ii.extend(face_ids)
-            io.append(len(ii))
-        ino = wp.array(io, dtype=int, device=DEVICE)
-        ini = wp.array(ii, dtype=int, device=DEVICE)
+        # Faces around each vertex, in face order: a stable sort of the corners by vertex.
+        ino = wp.array(_offsets(np.bincount(ids, minlength=len(points))), dtype=int, device=DEVICE)
+        ini = wp.array(cf[np.argsort(ids, kind="stable")], dtype=int, device=DEVICE)
         result = wp.empty(len(ids), dtype=wp.vec3d, device=DEVICE)
         wp.launch(_corner_normals, len(ids), inputs=[fn, index, corner_faces, ino, ini,
                   math.cos(math.radians(crease_deg)), result], device=DEVICE)
@@ -223,12 +221,9 @@ def sweep_rings(path, section, binormal, closed):
 
 
 @wp.kernel
-def _resample(path: wp.array(dtype=wp.vec3d), count: int, spacing: wp.float64, margin: wp.float64,
+def _resample(path: wp.array(dtype=wp.vec3d), count: int, total: wp.float64, margin: wp.float64,
               targets: int, out: wp.array(dtype=wp.vec3d), tangent: wp.array(dtype=wp.vec3d)):
     j = wp.tid()
-    total = wp.float64(0.0)
-    for i in range(count - 1):
-        total += wp.length(path[i + 1] - path[i])
     at = margin + (wp.float64(j) + wp.float64(0.5)) * ((total - wp.float64(2.0) * margin) / wp.float64(targets))
     previous = wp.float64(0.0)
     index = int(count - 2)
@@ -256,8 +251,9 @@ def resample(path, spacing, margin):
     p = vectors(path)
     length = wp.empty(1, dtype=wp.float64, device=DEVICE)
     wp.launch(_path_length, 1, inputs=[p, len(path), length], device=DEVICE)
-    count = max(1, int((float(length.numpy()[0]) - 2 * margin) // spacing) + 1)
+    total = float(length.numpy()[0])
+    count = max(1, int((total - 2 * margin) // spacing) + 1)
     out = wp.empty(count, dtype=wp.vec3d, device=DEVICE)
     tangent = wp.empty_like(out)
-    wp.launch(_resample, count, inputs=[p, len(path), spacing, margin, count, out, tangent], device=DEVICE)
+    wp.launch(_resample, count, inputs=[p, len(path), total, margin, count, out, tangent], device=DEVICE)
     return out.numpy(), tangent.numpy()

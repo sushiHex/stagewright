@@ -3,12 +3,14 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest import TestCase
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gpu_work
 import rtx
 
+raises = TestCase().assertRaises
 
 class Clock:
     now = 0.
@@ -39,12 +41,8 @@ def main():
             assert abs(clock.now-.08) < 1e-9
             assert gpu.ready_at(clock.now-.01) >= clock.now+.03-1e-9
             for invalid in [0, -1, 2, float('nan'), float('inf')]:
-                try:
+                with raises(ValueError):
                     gpu_work.GpuPacer(invalid)
-                except ValueError:
-                    pass
-                else:
-                    raise AssertionError('Invalid duty accepted')
 
             calls = []
             def step(**arguments):
@@ -61,21 +59,12 @@ def main():
             def stop_during_wait(seconds):
                 clock.sleep(seconds)
                 stop.touch()
-            with patch.object(gpu_work.time, 'sleep', stop_during_wait):
-                try:
-                    with gpu.batch():
-                        clock.now += .1
-                except KeyboardInterrupt:
-                    pass
-                else:
-                    raise AssertionError('Stop during idle was ignored')
+            with patch.object(gpu_work.time, 'sleep', stop_during_wait), raises(KeyboardInterrupt):
+                with gpu.batch():   # the stop file appears during the idle wait
+                    clock.now += .1
             priority.reset_mock()
-            try:
+            with raises(KeyboardInterrupt):   # and blocks a new worker before it starts
                 gpu_work.GpuPacer()
-            except KeyboardInterrupt:
-                pass
-            else:
-                raise AssertionError('Startup stop was ignored')
             priority.assert_not_called()
     print('Pacing, stop handling and render-input checks pass without GPU access.')
 
