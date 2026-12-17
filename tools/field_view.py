@@ -10,11 +10,12 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, Vt
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade, Vt
 import warp as wp
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_digest import file_sha256
+from render_product import color_product
 
 
 PRIVATE = Path(__file__).resolve().parents[1] / "build/private"
@@ -193,13 +194,7 @@ def build(cache: Path, mesh: Path, destination: Path):
     camera.CreateHorizontalApertureAttr(36)
     camera.CreateVerticalApertureAttr(20.25)
     camera.AddTransformOp().Set(Gf.Matrix4d().SetLookAt(eye, center, Gf.Vec3d(0, 0, 1)).GetInverse())
-    product = UsdRender.Product.Define(stage, "/Render/Field")
-    product.CreateCameraRel().SetTargets([camera.GetPath()])
-    product.CreateResolutionAttr(Gf.Vec2i(960, 540))
-    color = UsdRender.Var.Define(stage, "/Render/Field/Color")
-    color.CreateSourceNameAttr("LdrColor")
-    product.CreateOrderedVarsRel().SetTargets([color.GetPath()])
-    product.GetPrim().CreateAttribute("omni:rtx:rendermode", Sdf.ValueTypeNames.Token).Set("PathTracing")
+    color_product(stage, "/Render/Field", camera.GetPath(), (960, 540))
     record = {"status": "cached_reference_unverified", "private": True,
               "sources": hashes, "case": case, "grid": {"min": lower.tolist(), "max": upper.tolist(),
               "transforms": transforms}, "speed_color_range_m_s": [0, velocity * 1.5],

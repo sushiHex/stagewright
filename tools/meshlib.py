@@ -4,8 +4,6 @@
 # vertex-index lists wound counter-clockwise seen from outside (USD rightHanded orientation).
 # MeshBuilder merges parts and computes creased face-varying normals, so flat faces stay flat
 # and curved strips stay smooth without hand-authored smoothing groups.
-import math
-
 import numpy as np
 
 import mesh_compute as compute

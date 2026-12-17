@@ -5,9 +5,13 @@ constraints. Zero gravity isolates drive causality; no-drive is a counterfactual
 """
 import argparse
 import math
+import sys
 from pathlib import Path
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdRender, UsdShade
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from render_product import color_product
 
 
 def make(destination, driven=True):
@@ -110,13 +114,7 @@ def make(destination, driven=True):
     camera.CreateClippingRangeAttr(Gf.Vec2f(0.01, 1000))
     camera.AddTransformOp().Set(Gf.Matrix4d().SetLookAt(
         Gf.Vec3d(12, -15, 8), Gf.Vec3d(4, 0, 2), Gf.Vec3d(0, 0, 1)).GetInverse())
-    product = UsdRender.Product.Define(stage, "/Render/Mechanism")
-    product.CreateCameraRel().SetTargets([camera.GetPath()])
-    product.CreateResolutionAttr(Gf.Vec2i(960, 540))
-    color = UsdRender.Var.Define(stage, "/Render/Mechanism/Color")
-    color.CreateSourceNameAttr("LdrColor")
-    product.CreateOrderedVarsRel().SetTargets([color.GetPath()])
-    product.GetPrim().CreateAttribute("omni:rtx:rendermode", Sdf.ValueTypeNames.Token).Set("PathTracing")
+    color_product(stage, "/Render/Mechanism", camera.GetPath(), (960, 540))
     stage.GetRootLayer().Save()
     print(f"Readiness rig -> {destination}")
 

@@ -2,7 +2,6 @@
 import argparse
 import csv
 import json
-import math
 import sys
 from pathlib import Path
 
@@ -78,35 +77,6 @@ def joint_errors(stage, paths, positions, rots):
         dot = np.clip((axes[0]*axes[1]).sum(axis=1), -1, 1)
         axis_errors[str(p.GetPath())] = np.degrees(np.arccos(dot))
     return errors, axis_errors
-
-
-def compare_candidates(powered, control):
-    a, b = Usd.Stage.Open(str(powered)), Usd.Stage.Open(str(control))
-    def values(stage):
-        result = {}
-        for p in stage.Traverse():
-            result[str(p.GetPath())+"@type"] = p.GetTypeName()
-            result[str(p.GetPath())+"@schemas"] = repr(p.GetAppliedSchemas())
-            for prop in p.GetProperties():
-                key = str(prop.GetPath())
-                if isinstance(prop, Usd.Attribute):
-                    result[key] = repr(prop.Get())
-                    times = prop.GetTimeSamples()
-                    if times:
-                        result[key] += repr([(time, prop.Get(time)) for time in times])
-                else:
-                    result[key] = repr(prop.GetTargets())
-        return result
-    va, vb = values(a), values(b)
-    differences = {p: {"powered": va.get(p), "control": vb.get(p)}
-                   for p in va.keys() | vb.keys() if va.get(p) != vb.get(p)}
-    expected = {"/World/Joints/M01_Roof.drive:angular:physics:"+s for s in ("stiffness", "damping", "maxForce")}
-    def is_disabled(path):
-        attr = b.GetAttributeAtPath(path)
-        return attr and attr.Get() == 0 and all(attr.Get(t) == 0 for t in attr.GetTimeSamples())
-
-    disabled = set(differences) == expected and all(is_disabled(path) for path in expected)
-    return {"only_three_disabled_drive_settings": disabled, "differences": differences}
 
 
 def assess(result, out, design, control=False):

@@ -27,7 +27,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import meshlib as ml  # noqa: E402
 
-from project_paths import ROOT, MODEL
+from project_paths import MODEL
 
 OUT = MODEL / "assets" / "test_section.usda"
 TEX_DIR = OUT.parent / "textures"

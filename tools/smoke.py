@@ -9,10 +9,12 @@ ROOT = Path(__file__).resolve().parent.parent
 SCENE = ROOT / "build" / "smoke.usda"
 FRAMES = ROOT / "build" / "smoke"
 COUNT = 2
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 def make():
-    from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
+    from render_product import color_product
 
     s = Usd.Stage.CreateInMemory()
     s.SetDefaultPrim(UsdGeom.Xform.Define(s, "/World").GetPrim())
@@ -68,16 +70,8 @@ def make():
         view = Gf.Matrix4d().SetLookAt(eye, Gf.Vec3d(0, 0, 50), Gf.Vec3d(0, 0, 1))
         pose.Set(view.GetInverse(), i)
 
-    prod = UsdRender.Product.Define(s, "/Render/Image")
-    prod.CreateCameraRel().SetTargets([cam.GetPath()])
-    prod.CreateResolutionAttr(Gf.Vec2i(960, 540))
-    var = UsdRender.Var.Define(s, "/Render/Image/Color")
-    var.CreateSourceNameAttr("LdrColor")
-    prod.CreateOrderedVarsRel().SetTargets([var.GetPath()])
-    p = prod.GetPrim()
-    p.CreateAttribute("omni:rtx:rendermode", Sdf.ValueTypeNames.Token).Set("PathTracing")
-    p.CreateAttribute("omni:rtx:pt:samplesPerPixel", Sdf.ValueTypeNames.UInt).Set(64)
-    p.CreateAttribute("omni:rtx:pt:denoising:enabled", Sdf.ValueTypeNames.Bool).Set(True)
+    prod, _ = color_product(s, "/Render/Image", cam.GetPath(), (960, 540), 64)
+    prod.GetPrim().CreateAttribute("omni:rtx:pt:denoising:enabled", Sdf.ValueTypeNames.Bool).Set(True)
 
     SCENE.parent.mkdir(parents=True, exist_ok=True)
     s.GetRootLayer().Export(str(SCENE))
@@ -85,8 +79,6 @@ def make():
 
 
 def render():
-
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     import rtx as rt
     from gpu_work import GpuPacer
     gpu = GpuPacer()

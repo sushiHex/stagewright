@@ -1,17 +1,16 @@
 """Build the complete hall and a drive-only control, into a fresh directory."""
 import argparse
 import json
-import math
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import usdex.core as core
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdLux
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 from models.mechanism import angular_drive, configure_body, disable_drive, physics_scene
 from models.courtyard.source.site_assets import SiteAssets
 from models.inspection_hall.source import geometry
-from models.inspection_hall.source.geometry import stage_at, box, cylinder, beam, xform, deck_rail, transform
+from models.inspection_hall.source.geometry import stage_at, box, cylinder, beam, xform, deck_rail
 
 SOURCE = Path(__file__).resolve().parent / "source"
 P = json.loads((SOURCE / "design.json").read_text())
@@ -228,8 +227,8 @@ def build(output):
     layers = ["../layers/03_mechanism.usda", "../layers/02_static_hall.usda", "../layers/01_site.usda"]
     complete = compose(output / "saves/02_complete_closed.usda", layers,
                        "Complete authored hall. Closed configuration; no simulation poses. See source/design.json for parameters.")
-    candidate = compose(output / "candidates/powered.usda", ["../saves/02_complete_closed.usda"],
-                        "Powered mechanical candidate; geometry and static display retained together.")
+    compose(output / "candidates/powered.usda", ["../saves/02_complete_closed.usda"],
+            "Powered mechanical candidate; geometry and static display retained together.")
     control = compose(output / "candidates/motor_disabled.usda", ["./powered.usda"],
                       "Matched control. Only drive stiffness, damping and maxForce are overridden to zero.")
     disable_drive(control, "/World/Joints/M01_Roof")

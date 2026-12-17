@@ -63,13 +63,14 @@ def export(recording):
     rotations = unit_quaternions(poses[..., 3:].astype(np.float64))
     stage.SetStartTimeCode(float(times[0]))
     stage.SetEndTimeCode(float(times[-1]))
-    xforms = {}
+    xforms = []
+    world = UsdGeom.XformCache()
     for path in paths:
         prim = original.GetPrimAtPath(str(path))
         if not prim or not prim.IsA(UsdGeom.Xformable):
             raise RuntimeError(f"Missing transformable recorded body: {path}")
         # A world-space physics frame cannot retain authored scale/shear.
-        matrix = UsdGeom.XformCache().GetLocalToWorldTransform(prim)
+        matrix = world.GetLocalToWorldTransform(prim)
         scale = Gf.Transform(matrix).GetScale()
         if not Gf.IsClose(scale, Gf.Vec3d(1), 1e-5):
             raise ValueError(f"Replay currently requires unit-scale body frames: {path}")
@@ -86,11 +87,10 @@ def export(recording):
         orientation = xform.AddOrientOp(UsdGeom.XformOp.PrecisionDouble, "physicsReplay")
         # Reset the stack: these samples are world poses, independent of parents.
         xform.SetXformOpOrder([translation, orientation], resetXformStack=True)
-        xforms[str(path)] = translation, orientation
+        xforms.append((translation, orientation))
     for time, sample, quats in zip(times, poses, rotations, strict=True):
-        for path, pose, quat in zip(paths, sample, quats, strict=True):
+        for (translation, orientation), pose, quat in zip(xforms, sample, quats, strict=True):
             x, y, z, w = map(float, quat)
-            translation, orientation = xforms[str(path)]
             translation.Set(Gf.Vec3d(*map(float, pose[:3])), time)
             orientation.Set(Gf.Quatd(w, Gf.Vec3d(x, y, z)), time)
     layer = Sdf.Layer.CreateAnonymous()
