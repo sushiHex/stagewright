@@ -15,6 +15,7 @@ import urllib.parse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gpu_work import GpuPacer
 from project_paths import ROOT
+from setup_viewer import RUNTIME
 
 os.environ.setdefault("OVRTX_SKIP_USD_CHECK", "1")
 
@@ -22,7 +23,7 @@ os.environ.setdefault("OVRTX_SKIP_USD_CHECK", "1")
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if urllib.parse.urlsplit(self.path).path == "/vendor/ov-web-rtc.umd.cjs":
-            library = ROOT / "build/deps/ov-web-rtc-6.8.2/ov-web-rtc.umd.cjs"
+            library = RUNTIME / "ov-web-rtc.umd.cjs"
             if not library.is_file():
                 self.send_error(404, "Run the viewer dependency setup")
                 return

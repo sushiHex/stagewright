@@ -19,10 +19,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from usd_output import asset_identifier
-from project_paths import ROOT, MODEL, PUBLIC_STILLS
+from project_paths import MODEL, PUBLIC_STILLS, STILLS as OUT_DIR
 
 DEFAULT_SCENE = MODEL / "scenes" / "present.usda"
-OUT_DIR = ROOT / "build" / "stills"
 ALL_PRODUCTS = ("Hero", "Detail", "Main", "Wake")
 GHOST_DEFAULT = {"Main"}
 DEFAULT_SAMPLE_BATCH = 4

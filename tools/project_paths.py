@@ -5,6 +5,14 @@ ROOT = Path(__file__).resolve().parent.parent
 MODEL = ROOT / "models" / "wind_tunnel"
 SCENES = MODEL / "scenes"
 PUBLIC_STILLS = ("hero", "detail", "main", "wake", "qc_main")
+# Canonical render outputs, written by render.py and render_motion.py and read by the checks and build_media.py.
+STILLS = ROOT / "build" / "stills"
+MOVIES = ROOT / "build" / "out"
+
+
+def frame_directory(product):
+    return ROOT / "build" / "frames" / product.lower()
+
 
 # Output cadence belongs to each authored motion, shared by builder and renderer.
 MOTION_SETTINGS = {

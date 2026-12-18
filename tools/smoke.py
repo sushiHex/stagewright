@@ -31,24 +31,23 @@ def make():
     box.CreateSizeAttr(100)
     box.AddTranslateOp().Set(Gf.Vec3d(0, 0, 51))
 
-    mat = UsdShade.Material.Define(s, "/World/Looks/Blue")
-    sh = UsdShade.Shader.Define(s, "/World/Looks/Blue/Surface")
-    sh.CreateIdAttr("UsdPreviewSurface")
-    sh.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(0.08, 0.3, 0.65))
-    sh.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.35)
-    mat.CreateSurfaceOutput().ConnectToSource(sh.ConnectableAPI(), "surface")
-    UsdShade.MaterialBindingAPI.Apply(box.GetPrim()).Bind(mat)
+    def bind_preview(prim, name, color, roughness=None):
+        mat = UsdShade.Material.Define(s, f"/World/Looks/{name}")
+        sh = UsdShade.Shader.Define(s, f"/World/Looks/{name}/Surface")
+        sh.CreateIdAttr("UsdPreviewSurface")
+        sh.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*color))
+        if roughness is not None:
+            sh.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(roughness)
+        mat.CreateSurfaceOutput().ConnectToSource(sh.ConnectableAPI(), "surface")
+        UsdShade.MaterialBindingAPI.Apply(prim).Bind(mat)
+
+    bind_preview(box.GetPrim(), "Blue", (0.08, 0.3, 0.65), 0.35)
 
     # Off-axis marker: without it the scene is 4-fold symmetric and a 90-degree orbit looks static.
     mark = UsdGeom.Sphere.Define(s, "/World/Marker")
     mark.CreateRadiusAttr(40)
     mark.AddTranslateOp().Set(Gf.Vec3d(150, -150, 40))
-    red = UsdShade.Material.Define(s, "/World/Looks/Red")
-    rsh = UsdShade.Shader.Define(s, "/World/Looks/Red/Surface")
-    rsh.CreateIdAttr("UsdPreviewSurface")
-    rsh.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(0.8, 0.05, 0.05))
-    red.CreateSurfaceOutput().ConnectToSource(rsh.ConnectableAPI(), "surface")
-    UsdShade.MaterialBindingAPI.Apply(mark.GetPrim()).Bind(red)
+    bind_preview(mark.GetPrim(), "Red", (0.8, 0.05, 0.05))
 
     dome = UsdLux.DomeLight.Define(s, "/World/Sky")
     dome.CreateIntensityAttr(300)
@@ -82,11 +81,11 @@ def render():
     import rtx as rt
     from gpu_work import GpuPacer
     gpu = GpuPacer()
-    from image_io import write_rgb
+    from image_io import ImageCodec
 
     FRAMES.mkdir(parents=True, exist_ok=True)
     product = "/Render/Image"
-    with rt.open_renderer() as rtx, rt.loaded_scene(rtx, "smoke", SCENE) as scene:
+    with rt.open_renderer() as rtx, rt.loaded_scene(rtx, "smoke", SCENE) as scene, ImageCodec() as codec:
         for i in range(COUNT):
             ordinal = i + 2  # ordinal 1 is the initial load
             rt.seek(scene, ordinal, i / 24)
@@ -98,7 +97,7 @@ def render():
             half = rgb.shape[1] // 2
             print(f"frame {i}: shape={px.shape} left={rgb[:, :half].mean():.1f} right={rgb[:, half:].mean():.1f}")
             with gpu.batch():
-                write_rgb(FRAMES / f"{i:04d}.png", px)
+                codec.write_rgb(FRAMES / f"{i:04d}.png", px)
 
 
 if __name__ == "__main__":

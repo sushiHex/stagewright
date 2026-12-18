@@ -20,10 +20,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render as stills  # noqa: E402
-from project_paths import ROOT, SCENES, MOTION_SETTINGS  # noqa: E402
+from project_paths import SCENES, MOTION_SETTINGS, MOVIES as OUT, frame_directory  # noqa: E402
 
 SCENE = SCENES / "present.usda"
-OUT = ROOT / "build" / "out"
 PRODUCT = "Dolly"
 FPS = MOTION_SETTINGS[PRODUCT]["fps"]
 COUNT = MOTION_SETTINGS[PRODUCT]["frames"]
@@ -31,10 +30,6 @@ WARMUP_PASSES = 2
 DEFAULT_RESOLUTION = (1280, 720)
 DEFAULT_SPP = 64
 DEFAULT_SUPERSAMPLE = 2
-
-
-def frame_directory(product):
-    return ROOT / "build" / "frames" / product.lower()
 
 
 def motion_timing(product, fps, count):
