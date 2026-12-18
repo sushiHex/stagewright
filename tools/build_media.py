@@ -5,25 +5,25 @@ import tempfile
 
 from gpu_work import GpuPacer
 
-from project_paths import ROOT, MODEL, PUBLIC_STILLS, MOTION_SETTINGS
+from project_paths import MODEL, MOVIES, PUBLIC_STILLS, MOTION_SETTINGS, STILLS
 
 
 def main():
     gpu = GpuPacer()
-    from image_io import read_rgb, write_rgb
+    from image_io import ImageCodec
 
     # A fixed allowlist keeps blueprint-car renders in build/private out of media.
     media = MODEL / "media"
     media.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=media) as temporary:
+    with tempfile.TemporaryDirectory(dir=media) as temporary, ImageCodec() as codec:
         staged = Path(temporary)
         for name in PUBLIC_STILLS:
             with gpu.batch():
-                write_rgb(staged / f"{name}.jpg",
-                          read_rgb(ROOT / "build" / "stills" / f"final_{name}.png"))
+                codec.write_rgb(staged / f"{name}.jpg",
+                                codec.read_rgb(STILLS / f"final_{name}.png"))
         for product in MOTION_SETTINGS:
             name = product.lower() + ".mp4"
-            shutil.copyfile(ROOT / "build" / "out" / name, staged / name)
+            shutil.copyfile(MOVIES / name, staged / name)
         for path in staged.iterdir():
             path.replace(media / path.name)
 

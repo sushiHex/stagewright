@@ -50,8 +50,6 @@ LONG = "\\\\?\\" if os.name == "nt" else ""
 
 results = []   # (check, status, detail)
 md = []        # report body
-CAMERA_OPENING = []  # (camera, part, time, position) samples inside a duct opening
-NOZZLE_LIP_Y = None
 
 
 def record(check, status, detail=""):
@@ -392,9 +390,7 @@ def check_domain(stage):
     bb = stage.GetPrimAtPath("/World/CAE/BoundingBox_Domain")
     bcae = STAGES / "BaseCAE.usda"
     if bb:
-        pts = np.asarray(bb.GetAttribute("points").Get(), float)
-        mm = np.array(UsdGeom.XformCache().GetLocalToWorldTransform(bb))
-        wp = pts @ mm[:3, :3] + mm[3, :3]
+        wp = world_points(bb, UsdGeom.XformCache())
         roi_same = np.allclose(wp.min(0), lo_w, atol=0.05) and np.allclose(wp.max(0), hi_w, atol=0.05)
         md.append(f"`/World/CAE/BoundingBox_Domain` ({cite(bcae, [r'def BasisCurves \"BoundingBox_Domain\"'])}), the "
                   f"prim `AppState`'s roi rel targets ({cite(bcae, ['omni:rtwt:app_state:roi'])}), spans "
@@ -434,6 +430,14 @@ def env_parts(stage):
     return parts, cache
 
 
+def part_tris(part):
+    """World-space triangles of an environment part, triangulated once per run."""
+    from pxr import UsdGeom
+    if "tris" not in part:
+        part["tris"] = mesh_tris(part["prim"], UsdGeom.XformCache())
+    return part["tris"]
+
+
 def by_name(parts, name):
     for p, v in parts.items():
         if p.rsplit("/", 1)[-1] == name:
@@ -442,7 +446,6 @@ def by_name(parts, name):
 
 
 def check_environment(stage, dom_lo, dom_hi):
-    from pxr import UsdGeom
     md.append("\n## 3. Environment bounds and containment\n")
     parts, cache = env_parts(stage)
     rng = cache.ComputeWorldBound(stage.GetPrimAtPath("/World/WindTunnel")).ComputeAlignedRange()
@@ -505,8 +508,7 @@ def check_environment(stage, dom_lo, dom_hi):
             md.append(f"| {name} | not found | | | |")
             missing.append(name)
             continue
-        clearance = projected_clearance(mesh_tris(v["prim"], UsdGeom.XformCache()),
-                                        (dom_lo[0], dom_hi[0]), (dom_lo[2], dom_hi[2]))
+        clearance = projected_clearance(part_tris(v), (dom_lo[0], dom_hi[0]), (dom_lo[2], dom_hi[2]))
         contained = (v["lo"][0] < dom_lo[0] and v["hi"][0] > dom_hi[0]
                      and v["hi"][2] > dom_hi[2])
         gap_y = v["lo"][1] - dom_hi[1] if face == "min" else dom_lo[1] - v["hi"][1]
@@ -606,22 +608,21 @@ def check_car(stage, parts, dom_lo, dom_hi):
               f"domain top {dom_hi[2] - hi[2]:.1f}, lowest point {lo[2]:.2f} vs domain floor {dom_lo[2]:.1f}.")
     record("Car inside the domain", "PASS" if car_in else "FAIL")
 
-    # Wheels: contact, track, wheelbase.
-    wb = {}
-    for k, ws in sorted(wheels.items()):
-        W = np.concatenate(ws)
-        wb[k] = (W.min(0), W.max(0))
+    # Wheels: contact, track, wheelbase. Axles and track need all four wheel groups.
+    wheels = {k: np.concatenate(ws) for k, ws in sorted(wheels.items())}
+    wb = {k: (W.min(0), W.max(0)) for k, W in wheels.items()}
     if wb:
         md.append("\n| Wheel | world AABB (cm) | lowest Z |\n|---|---|---|")
         for k, (a, b) in wb.items():
             md.append(f"| `{k}` | {fmt(a)}..{fmt(b)} | {a[2]:.2f} |")
-    centres_y = sorted(((a[1] + b[1]) / 2 for a, b in wb.values()))
-    axle_r = np.mean(centres_y[:2]) if len(centres_y) == 4 else None
-    axle_f = np.mean(centres_y[2:]) if len(centres_y) == 4 else None
-    mid_wb = (axle_r + axle_f) / 2 if axle_r is not None else None
     bbox_cy = (lo[1] + hi[1]) / 2
-    inner_track = min(min(abs(a[0]), abs(b[0])) for a, b in wb.values()) if len(wb) == 4 else None
-    if mid_wb is not None:
+    mid_wb = inner_track = None
+    centred = False
+    if len(wb) == 4:
+        centres_y = sorted((a[1] + b[1]) / 2 for a, b in wb.values())
+        axle_r, axle_f = np.mean(centres_y[:2]), np.mean(centres_y[2:])
+        mid_wb = (axle_r + axle_f) / 2
+        inner_track = min(min(abs(a[0]), abs(b[0])) for a, b in wb.values())
         md.append(f"\n- Axles at Y {axle_r:.1f} (rear) and {axle_f:.1f} (front): wheelbase {axle_f - axle_r:.1f}, "
                   f"mid-wheelbase **Y {mid_wb:.1f}**. Bounding-box centre **Y {bbox_cy:.1f}**, X {(lo[0] + hi[0]) / 2:.1f}. "
                   f"The car's own origin is at Y {t[1]:.0f} (CarHero translate), which is at the front axle, not the "
@@ -642,18 +643,17 @@ def check_car(stage, parts, dom_lo, dom_hi):
                   f"turntable with {rad - rmax:.1f} to spare.")
         record("Car footprint inside the turntable", "PASS" if rmax < rad else "FAIL",
                f"{rmax:.1f} of {rad:.1f}")
-        off_mid = (mid_wb - cy) if mid_wb is not None else None
-        off_box = bbox_cy - cy
-        centred = off_mid is not None and abs(off_mid) <= 10.0
-        if off_mid is None:
+        title = "Turntable centred on the car (mid-wheelbase within 10 cm)"
+        if mid_wb is None:
             md.append("- Turntable centre against the car: wheel groups are incomplete; mid-wheelbase is unavailable.")
+            record(title, "NOT CHECKED")
         else:
+            off_mid = mid_wb - cy
+            centred = bool(abs(off_mid) <= 10.0)
             md.append(f"- Turntable centre against the car: mid-wheelbase offset {off_mid:+.1f}, bounding-box centre "
-                      f"offset {off_box:+.1f}." + (f" The turntable is off by about **{abs(off_mid):.0f} cm**."
-                                                if not centred else ""))
-        record("Turntable centred on the car (mid-wheelbase within 10 cm)",
-               "NOT CHECKED" if off_mid is None else ("PASS" if centred else "FAIL"),
-               f"turntable Y {cy:.1f}, mid-wheelbase Y {mid_wb:.1f}" if mid_wb is not None else "")
+                      f"offset {bbox_cy - cy:+.1f}." + (f" The turntable is off by about **{abs(off_mid):.0f} cm**."
+                                                       if not centred else ""))
+            record(title, "PASS" if centred else "FAIL", f"turntable Y {cy:.1f}, mid-wheelbase Y {mid_wb:.1f}")
         tyre_low = min(a[2] for a, b in wb.values()) if wb else lo[2]
         md.append(f"- Tyre contact: lowest tyre point Z {tyre_low:.2f}, turntable disc top Z {tt['hi'][2]:.2f}: the "
                   f"contact patches sink {tt['hi'][2] - tyre_low:.2f} cm into the disc surface. That is a cosmetic "
@@ -685,18 +685,16 @@ def check_car(stage, parts, dom_lo, dom_hi):
         record("Each tyre contact patch lies on a wheel-drive belt", "NOT CHECKED", f"{len(wheels)} wheels found")
     else:
         Q = wbelt["pts"]
-        mid_y = mid_wb if mid_wb is not None else (lo[1] + hi[1]) / 2
         units = []
         for sx in (-1, 1):
             for sy in (-1, 1):
-                q = Q[(np.sign(Q[:, 0]) == sx) & (np.sign(Q[:, 1] - mid_y) == sy)]
+                q = Q[(np.sign(Q[:, 0]) == sx) & (np.sign(Q[:, 1] - mid_wb) == sy)]
                 if len(q):
                     units.append((q.min(0), q.max(0)))
         md.append("\n| Wheel | contact patch X, Y (cm) | wheel belt X, Y (cm) | margin to belt edge (cm) |"
                   "\n|---|---|---|---|")
         all_on = len(units) == 4
-        for k, ws in sorted(wheels.items()):
-            W = np.concatenate(ws)
+        for k, W in wheels.items():
             cp = W[W[:, 2] <= W[:, 2].min() + 2.0][:, :2]
             plo, phi = cp.min(0), cp.max(0)
             best = None
@@ -712,7 +710,7 @@ def check_car(stage, parts, dom_lo, dom_hi):
                   "wheelbase; a real five-belt rolling road moves them to suit each car.")
         record("Each tyre contact patch lies on a wheel-drive belt", "PASS" if all_on else "FAIL",
                f"{len(units)} units")
-    return {"lo": lo, "hi": hi, "mid_wb": mid_wb, "bbox_cy": bbox_cy,
+    return {"lo": lo, "hi": hi, "mid_wb": mid_wb, "bbox_cy": bbox_cy, "centred": centred,
             "belt_half_len": float((belt["hi"][1] - belt["lo"][1]) / 2) if belt is not None else None}
 
 
@@ -853,17 +851,17 @@ def check_cameras(stage, parts, car):
              "Honeycomb": "honeycomb", "Ceiling": "ceiling", "WallLeft": "left wall", "WallRight": "right wall",
              "WallUpstream": "upstream wall", "WallDownstream": "downstream wall", "LightPanels": "light panels"}
     tagged = {lab: by_name(parts, n) for n, lab in names.items() if by_name(parts, n) is not None}
-    env_lo = np.min([v["lo"] for v in parts.values()], 0)
-    env_hi = np.max([v["hi"] for v in parts.values()], 0)
-    hall = [v for p, v in parts.items() if "/Hall/" in p and "LightPanels" not in p]
+    part_paths = list(parts)
+    part_lo = np.array([v["lo"] for v in parts.values()])
+    part_hi = np.array([v["hi"] for v in parts.values()])
+    env_lo, env_hi = part_lo.min(0), part_hi.max(0)
+    has_hall = any("/Hall/" in p and "LightPanels" not in p for p in parts)
     car_c = Gf.Vec3d(*((car["lo"] + car["hi"]) / 2)) if car else Gf.Vec3d(0, 250, 70)
 
     md.append("\n| Camera | samples (time range) | position range (cm) | in an environment gprim AABB "
               "(samples, classification) | inside the hall | car centre in view | distance to car centre | "
               "in view (first sample) |\n|---|---|---|---|---|---|---|---|")
     any_out, in_material, in_opening = [], [], []
-    xf = UsdGeom.XformCache()
-    tri_cache = {}
     cams = [p for p in stage.Traverse() if p.IsA(UsdGeom.Camera)]
     got = sorted(c.GetName() for c in cams)
     record("All expected blueprint cameras loaded", "PASS" if got == sorted(EXPECTED_CAMERAS) else "FAIL",
@@ -884,25 +882,22 @@ def check_cameras(stage, parts, car):
             p = np.array(m.ExtractTranslation())
             pos.append(p)
             all_pos.append((cam.GetName(), p))
-            for path, v in parts.items():
-                if np.all(p >= v["lo"]) and np.all(p <= v["hi"]):
-                    short = path.replace("/World/WindTunnel/Geometry/", "")
-                    if v["prim"].IsA(UsdGeom.Mesh):
-                        if path not in tri_cache:
-                            tri_cache[path] = mesh_tris(v["prim"], xf)
-                        kind, _ = classify_point(tri_cache[path], p)
-                    else:
-                        kind = "not a mesh, AABB only"
-                    hits.setdefault(short, Counter())[kind] += 1
+            for k in np.flatnonzero(((p >= part_lo) & (p <= part_hi)).all(axis=1)):   # parts whose box holds p
+                path = part_paths[k]
+                v = parts[path]
+                short = path.replace("/World/WindTunnel/Geometry/", "")
+                if v["prim"].IsA(UsdGeom.Mesh):
+                    kind, _ = classify_point(part_tris(v), p)
+                else:
+                    kind = "not a mesh, AABB only"
+                hits.setdefault(short, Counter())[kind] += 1
+                if kind in ("material", "ambiguous", "not a mesh, AABB only"):
+                    in_material.append((cam.GetName(), short))
+                elif kind == "opening":
                     t_val = tc.GetValue() if not tc.IsDefault() else float("nan")
-                    if kind in ("material", "ambiguous", "not a mesh, AABB only"):
-                        in_material.append((cam.GetName(), short, t_val, p))
-                    elif kind == "opening":
-                        in_opening.append((cam.GetName(), short, t_val, p))
-            if hall:
-                # Interior of the hall: inside the env bound and not inside any wall slab.
-                if not (np.all(p > env_lo) and np.all(p < env_hi)):
-                    out += 1
+                    in_opening.append((cam.GetName(), short, t_val, p))
+            if has_hall and not (np.all(p > env_lo) and np.all(p < env_hi)):
+                out += 1   # outside the environment's bound, so outside the hall
             if fr.Intersects(car_c):
                 inview += 1
             dists.append(float(np.linalg.norm(p - np.array(car_c))))
@@ -927,8 +922,9 @@ def check_cameras(stage, parts, car):
               "part's box enters the frustum, which says nothing about occlusion.")
     record("No camera position inside solid environment geometry (every time sample)",
            "PASS" if not in_material else "FAIL",
-           "; ".join(sorted({f"{c} in {s}" for c, s, _, _ in in_material})) or f"{len(cams)} cameras")
-    CAMERA_OPENING[:] = in_opening
+           "; ".join(sorted({f"{c} in {s}" for c, s in in_material})) or f"{len(cams)} cameras")
+    noz = by_name(parts, "Nozzle")
+    lip = float(noz["lo"][1]) if noz is not None else None   # the nozzle's most downstream point
     if in_opening:
         md.append("\nCamera samples inside a duct opening:\n")
         md.append("| Camera | part | samples | time range | Y range (cm) | X range | Z |\n|---|---|---|---|---|---|---|")
@@ -941,10 +937,7 @@ def check_cameras(stage, parts, car):
             md.append(f"| `{c}` | `{s}` | {len(items)} | {min(ts):g}..{max(ts):g} | {Pp[:, 1].min():.1f}.."
                       f"{Pp[:, 1].max():.1f} | {Pp[:, 0].min():.1f}..{Pp[:, 0].max():.1f} | "
                       f"{Pp[:, 2].min():.1f}..{Pp[:, 2].max():.1f} |")
-        noz = by_name(parts, "Nozzle")
         if noz is not None and any(s.endswith("Nozzle") for _, s, _, _ in in_opening):
-            global NOZZLE_LIP_Y
-            NOZZLE_LIP_Y = float(noz["lo"][1])
             ymax = max(p[1] for c, s, t, p in in_opening if s.endswith("Nozzle"))
             md.append(f"\nThese blueprint camera paths were authored for an environment with nothing at this spot. "
                       f"The most upstream sample inside the nozzle mouth is at Y {ymax:.1f}, against the nozzle's most "
@@ -953,9 +946,7 @@ def check_cameras(stage, parts, car):
     record("No camera passes inside the nozzle or collector opening", "PASS" if not in_opening else "FAIL",
            "; ".join(sorted({f"{c} ({s.rsplit('/', 1)[-1]})" for c, s, _, _ in in_opening})))
     record("Every camera stays inside the hall", "PASS" if not any_out else "FAIL", ", ".join(any_out) or "")
-    noz = by_name(parts, "Nozzle")
     if noz is not None:
-        lip = float(noz["lo"][1])
         front = [(c, p) for c, p in all_pos
                  if noz["lo"][0] <= p[0] <= noz["hi"][0] and p[2] <= noz["hi"][2]]
         if front:
@@ -969,9 +960,7 @@ def check_cameras(stage, parts, car):
                    "PASS" if gap >= 30.0 else "FAIL", f"closest {gap:.1f} cm along Y ({c_min})")
         # True minimum distance from every camera sample to the nozzle surface (its triangles).
         if noz["prim"].IsA(UsdGeom.Mesh):
-            tris = tri_cache.get(str(noz["prim"].GetPath()))
-            if tris is None:
-                tris = mesh_tris(noz["prim"], xf)
+            tris = part_tris(noz)
             best = (math.inf, None, None)
             for c, p in all_pos:
                 g, n_aabb = aabb_gap(p, p, noz["lo"], noz["hi"])
@@ -995,6 +984,7 @@ def check_cameras(stage, parts, car):
               f"{len(vis)} are visible with default or render purpose"
               + (f", for example `{vis[0].GetPath()}`. They sit at each camera's own position, so a render from one "
                  "blueprint camera can show the others' camera models." if vis else "."))
+    return in_opening, lip
 
 
 # -------------------------------------------------------------------------------------------------
@@ -1032,10 +1022,8 @@ def check_references():
     skipped = Counter()   # reason -> count, for files with a scanned extension that were not read
     other_ext = Counter()
     for dirpath, dirnames, filenames in walk(BP):
-        dirnames[:] = [d for d in dirnames if d != ".git"]
         dp = Path(dirpath)
-        if dp == old_env or old_env in dp.parents:
-            continue
+        dirnames[:] = [d for d in dirnames if d != ".git" and dp / d != old_env]
         for fn in filenames:
             f = dp / fn
             if f.suffix not in CODE_EXT:
@@ -1099,7 +1087,7 @@ def check_references():
 
 
 # -------------------------------------------------------------------------------------------------
-def write_report(car):
+def write_report(car, in_opening, lip):
     head = ["# Fit check: open-jet environment in the blueprint stage\n",
             "Generated by `tools/fit_check.py`. Do not hand-edit; rerun the tool.\n",
             "This is a conceptual presentation environment. The check covers composition, transforms and bounds on "
@@ -1131,8 +1119,7 @@ def write_report(car):
         nc.append("- Rendering from the blueprint cameras: no local render of the blueprint stage with this override "
                   f"was found (`{rel(PRIVATE_RENDER)}`).")
     rec = ["\n## Recommendations\n"]
-    centred = any(c.startswith("Turntable centred") and st == "PASS" for c, st, _ in results)
-    if car and car.get("mid_wb") is not None and not centred:
+    if car and car["mid_wb"] is not None and not car["centred"]:
         y = round(car["mid_wb"])
         rec.append(f"- Move the turntable to the car: set `CFG[\"turntable\"][\"cy\"]` in `tools/build_env.py` to "
                    f"about **{y}** (mid-wheelbase Y {car['mid_wb']:.1f}; bounding-box centre Y {car['bbox_cy']:.1f}). "
@@ -1143,11 +1130,11 @@ def write_report(car):
             rec.append(f"- After moving it, check the belt ends: the authored {half_len:.1f} cm half length reaches "
                        f"about Y {y + half_len:.1f}. Compare this with the domain inlet and nozzle lip. Shorten "
                        "`half_len` if the belt should stop inside the jet.")
-    noz_cams = [p for c, s, t, p in CAMERA_OPENING if s.endswith("Nozzle")]
-    if noz_cams and NOZZLE_LIP_Y is not None:
-        ymax = max(p[1] for p in noz_cams)
-        names = sorted({c for c, s, t, p in CAMERA_OPENING if s.endswith("Nozzle")})
-        shift = math.ceil((ymax + 30.0 - NOZZLE_LIP_Y) / 10.0) * 10.0
+    noz_cams = [(c, p) for c, s, t, p in in_opening if s.endswith("Nozzle")]
+    if noz_cams and lip is not None:
+        ymax = max(p[1] for _, p in noz_cams)
+        names = sorted({c for c, _ in noz_cams})
+        shift = math.ceil((ymax + 30.0 - lip) / 10.0) * 10.0
         rec.append(f"- {', '.join(f'`{n}`' for n in names)} pass through the nozzle mouth (up to Y {ymax:.1f}). To keep "
                    f"every blueprint camera at least 30 cm clear of the lip, move the nozzle upstream by about "
                    f"**{shift:.0f} cm** (`CFG[\"nozzle\"][\"exit_y\"]` and `inlet_y` together, with the honeycomb and "
@@ -1173,9 +1160,9 @@ def main():
     dom_lo, dom_hi = check_domain(stage)
     parts = check_environment(stage, dom_lo, dom_hi)
     car = check_car(stage, parts, dom_lo, dom_hi)
-    check_cameras(stage, parts, car)
+    in_opening, lip = check_cameras(stage, parts, car)
     check_references()
-    write_report(car)
+    write_report(car, in_opening, lip)
     fails = [c for c, s, _ in results if s == "FAIL"]
     unchecked = [c for c, s, _ in results if s == "NOT CHECKED"]
     print(f"\n{len(results)} checks: {len(fails)} FAIL, {len(unchecked)} NOT CHECKED")

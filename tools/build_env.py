@@ -245,9 +245,14 @@ def nozzle_mesh():
         rings.append(ring(n["exit_y"] - 0.5 * t * math.sin(th), hw, h, r, 0.5 * t * (1 + math.cos(th)), na))
     first_inner = len(rings)
     rings += [ring(y, *nozzle_size(y), 0.0, na) for y in ys[::-1]]
+    return lofted_shell(rings, first_inner)
+
+
+def lofted_shell(rings, first_inner):
+    """Loft the rings and face the shell outward, probing the inner skin's top centre on its first ring."""
     pts, faces = ml.loft(rings, closed=False)
     k = len(rings[0])
-    probe = first_inner * (k - 1) + (k - 1) // 2  # inner skin, top centre, at the exit
+    probe = first_inner * (k - 1) + (k - 1) // 2
     return pts, ml.orient_outward(pts, faces, probe, (0, 0, -1))
 
 
@@ -263,10 +268,7 @@ def collector_mesh():
     first_inner = len(rings)
     tan_a = math.tan(math.radians(c["diffuser_deg"]))
     rings += [ring(y, hw, h, r, (yt - y) * tan_a, na) for y in np.linspace(yt, c["end_y"], c["stations"])]
-    pts, faces = ml.loft(rings, closed=False)
-    k = len(rings[0])
-    probe = first_inner * (k - 1) + (k - 1) // 2
-    return pts, ml.orient_outward(pts, faces, probe, (0, 0, -1))
+    return lofted_shell(rings, first_inner)
 
 
 def u_path(y, hw, h, r, n_arc=24):
@@ -339,10 +341,8 @@ def honeycomb_mesh(tile):
     own period (tile = (tx, tz) cm)."""
     y = CFG["honeycomb"]["y"]
     pts = u_path(y, *nozzle_size(y), CFG["nozzle"]["n_arc"])
-    face = list(range(len(pts)))
     # Face downstream (-Y) so it reads through the exit.
-    if ml.newell(pts[face]) @ np.array([0, -1.0, 0]) < 0:
-        face.reverse()
+    [face] = ml.orient_outward(pts, [list(range(len(pts)))], 0, (0, -1, 0))
     uv = np.stack([pts[face, 0] / tile[0], pts[face, 2] / tile[1]], 1)
     return pts, [face], uv
 
@@ -521,8 +521,8 @@ def chamber_portal():
     return out
 
 
-def panel_grid(mb, axis, plane, outward, u_rng, v_rng, tile=None):
-    """Acoustic panels on a wall. axis: the wall normal axis (0 x, 1 y, 2 z); plane: the interior
+def panel_grid(axis, plane, outward, u_rng, v_rng):
+    """Acoustic panel boxes on a wall. axis: the wall normal axis (0 x, 1 y, 2 z); plane: the interior
     face coordinate; outward: +1/-1, the direction INTO the hall from the wall."""
     hcfg = CFG["hall"]
     g, d, ch = hcfg["panel_gap"], hcfg["panel_depth"], hcfg["panel_chamfer"]
@@ -530,6 +530,7 @@ def panel_grid(mb, axis, plane, outward, u_rng, v_rng, tile=None):
     nu = max(1, round((u_rng[1] - u_rng[0]) / hcfg["panel"]))
     nv = max(1, round((v_rng[1] - v_rng[0]) / hcfg["panel"]))
     pu, pv = (u_rng[1] - u_rng[0]) / nu, (v_rng[1] - v_rng[0]) / nv
+    boxes = []
     for i in range(nu):
         for j in range(nv):
             u0, u1 = u_rng[0] + i * pu + g / 2, u_rng[0] + (i + 1) * pu - g / 2
@@ -539,7 +540,8 @@ def panel_grid(mb, axis, plane, outward, u_rng, v_rng, tile=None):
             lo[others[1]], hi[others[1]] = v0, v1
             a, b = plane, plane + outward * d
             lo[axis], hi[axis] = min(a, b), max(a, b)
-            mb.add(*ml.chamfered_box(lo, hi, ch), tile=tile)
+            boxes.append(ml.chamfered_box(lo, hi, ch))
+    return boxes
 
 
 def build_parts(tiles):
@@ -668,10 +670,7 @@ def build_parts(tiles):
     off = (cc["lip_y"] - R - ys) * math.tan(math.radians(cc["diffuser_deg"]))
     shw, sh_, sr = cc["throat_hw"] + off, cc["throat_h"] + off, cc["throat_r"] + off
     spts = u_path(ys, shw, sh_, sr, cc["n_arc"])
-    sface = list(range(len(spts)))
-    if ml.newell(spts[sface]) @ np.array([0, 1.0, 0]) < 0:
-        sface.reverse()
-    part("Tunnel", "CollectorScreenBacking", "Gap", (spts, [sface]))
+    part("Tunnel", "CollectorScreenBacking", "Gap", (spts, ml.orient_outward(spts, [list(range(len(spts)))], 0, (0, 1, 0))))
     pitch, bw = cc["screen_pitch"], cc["screen_bar"]
     yb = (ys + 2.0, ys + 6.0)
 
@@ -707,11 +706,9 @@ def build_parts(tiles):
         "WallUpstream": ((x0, y1, z0), (x1, y1 + wt, z1), (1, y1, -1, (x0, x1), (z0, z1))),
         "Ceiling": ((x0 - wt, y0 - wt, z1), (x1 + wt, y1 + wt, z1 + wt), (2, z1, -1, (x0, x1), (y0, y1))),
     }
-    for name, (lo, hi, (axis, plane, sign, ur, vr)) in walls.items():
-        parts["Hall"][name + "Backing"] = (ml.MeshBuilder().add(*ml.chamfered_box(lo, hi, 2.0)), "Gap")
-        mb = ml.MeshBuilder()
-        panel_grid(mb, axis, plane, sign, ur, vr, tile=tiles["perf"])
-        parts["Hall"][name] = (mb, "Acoustic")
+    for name, (lo, hi, grid) in walls.items():
+        part("Hall", name + "Backing", "Gap", ml.chamfered_box(lo, hi, 2.0))
+        part("Hall", name, "Acoustic", *panel_grid(*grid), tile=tiles["perf"])
 
     # Ceiling fixtures: a steel housing per light with an emissive diffuser on its underside.
     L = CFG["lights"]
@@ -755,14 +752,50 @@ def light_grid():
 # ---------------------------------------------------------------------------------------------
 # Authoring
 # ---------------------------------------------------------------------------------------------
+def place(prim, pos, rot=None, scale=(1, 1, 1)):
+    """Set a local transform. The rotation defaults to an explicit identity: Gf.Rotation() leaves its
+    axis undefined, which intermittently authors NaN matrices."""
+    import usdex.core as ux
+    from pxr import Gf
+    rot = Gf.Rotation(Gf.Vec3d(0, 0, 1), 0) if rot is None else rot
+    ux.setLocalTransform(prim, Gf.Transform(Gf.Vec3d(*pos), rot, Gf.Vec3d(*scale)))
+
+
+def save_stage(stage, path, comment):
+    """Save the stage and refuse the file if it contains NaN."""
+    import usdex.core as ux
+    ux.saveStage(stage, comment=comment)
+    if re.search(r"\bnan\b", Path(path).read_text(encoding="utf-8"), re.IGNORECASE):
+        raise RuntimeError(f"NaN authored in {path}")
+
+
+def write_mesh(parent, name, mb, material):
+    """Author a MeshBuilder as a polygon mesh with face-varying normals (and UVs when tiled), its
+    exact extent and the material bound."""
+    import usdex.core as ux
+    from pxr import Gf, UsdGeom, Vt
+
+    counts, idx, pts, nval, nidx = mb.arrays()
+    st = mb.st()
+    uvs = None if st is None else ux.Vec2fPrimvarData(
+        UsdGeom.Tokens.faceVarying, Vt.Vec2fArray.FromNumpy(st[0]), Vt.IntArray.FromNumpy(st[1]))
+    mesh = ux.definePolyMesh(
+        parent, ux.getValidChildName(parent, name),
+        Vt.IntArray.FromNumpy(counts), Vt.IntArray.FromNumpy(idx), Vt.Vec3fArray.FromNumpy(pts),
+        normals=ux.Vec3fPrimvarData(UsdGeom.Tokens.faceVarying, Vt.Vec3fArray.FromNumpy(nval),
+                                    Vt.IntArray.FromNumpy(nidx)),
+        uvs=uvs)
+    if not mesh:
+        raise RuntimeError(f"definePolyMesh failed for {parent.GetPath()}/{name}")
+    lo, hi = mb.extent()
+    mesh.GetExtentAttr().Set(Vt.Vec3fArray([Gf.Vec3f(*lo.tolist()), Gf.Vec3f(*hi.tolist())]))
+    ux.bindMaterial(mesh.GetPrim(), material)
+
+
 def build(destination=MODEL):
     import usdex.core as ux
-    from pxr import Gf, Sdf, UsdGeom, Vt
+    from pxr import Gf, Sdf, UsdGeom
 
-    # Gf.Rotation() leaves its axis undefined, which intermittently authors NaN matrices.
-    IDENTITY_ROT = Gf.Rotation(Gf.Vec3d(0, 0, 1), 0)
-    xf = lambda prim, pos, rot=IDENTITY_ROT: ux.setLocalTransform(  # noqa: E731
-        prim, Gf.Transform(Gf.Vec3d(*pos), rot, Gf.Vec3d(1, 1, 1)))
     out = Path(destination).resolve() / "assets" / "test_section.usda"
     tiles = make_textures(out.parent / "textures")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -791,28 +824,11 @@ def build(destination=MODEL):
                 raise RuntimeError(f"texture hookup failed for {name}")
         mats[name] = mat
 
-    def write_mesh(parent, name, mb, mat):
-        counts, idx, pts, nval, nidx = mb.arrays()
-        st = mb.st()
-        uvs = None if st is None else ux.Vec2fPrimvarData(
-            UsdGeom.Tokens.faceVarying, Vt.Vec2fArray.FromNumpy(st[0]), Vt.IntArray.FromNumpy(st[1]))
-        mesh = ux.definePolyMesh(
-            parent, ux.getValidChildName(parent, name),
-            Vt.IntArray.FromNumpy(counts), Vt.IntArray.FromNumpy(idx), Vt.Vec3fArray.FromNumpy(pts),
-            normals=ux.Vec3fPrimvarData(UsdGeom.Tokens.faceVarying, Vt.Vec3fArray.FromNumpy(nval),
-                                        Vt.IntArray.FromNumpy(nidx)),
-            uvs=uvs)
-        if not mesh:
-            raise RuntimeError(f"definePolyMesh failed for {parent.GetPath()}/{name}")
-        lo, hi = mb.extent()
-        mesh.GetExtentAttr().Set(Vt.Vec3fArray([Gf.Vec3f(*lo.tolist()), Gf.Vec3f(*hi.tolist())]))
-        ux.bindMaterial(mesh.GetPrim(), mats[mat])
-
     geo = ux.defineXform(root, "Geometry").GetPrim()
     for group, items in build_parts(tiles).items():
         gprim = ux.defineXform(geo, ux.getValidChildName(geo, group)).GetPrim()
         for name, (mb, mat) in items.items():
-            write_mesh(gprim, name, mb, mat)
+            write_mesh(gprim, name, mb, mats[mat])
 
     tunnel = stage.GetPrimAtPath("/Environment/Geometry/Tunnel")
     housings = ux.defineXform(tunnel, "Housings").GetPrim()
@@ -829,7 +845,7 @@ def build(destination=MODEL):
             ):
                 assembly = ux.defineXform(housings, name).GetPrim()
                 for part_name, mat, geom in housing_parts(profile, layout, base, lod):
-                    write_mesh(assembly, part_name, ml.MeshBuilder().add(*geom), mat)
+                    write_mesh(assembly, part_name, ml.MeshBuilder().add(*geom), mats[mat])
     variants.SetVariantSelection("final")
 
     L = CFG["lights"]
@@ -839,14 +855,14 @@ def build(destination=MODEL):
         light = ux.defineRectLight(lights, f"Panel_{k:02d}", L["w"], L["l"],
                                    L["pool_intensity"] if pool else L["intensity"])
         # RectLight emits along its local -Z: an untransformed light already points down.
-        xf(light.GetPrim(), (x, y, light_z))
+        place(light.GetPrim(), (x, y, light_z))
     K = L["key"]
     key = ux.defineRectLight(lights, "TurntableKey", K["w"], K["l"], K["intensity"])
-    xf(key.GetPrim(), (0.0, CFG["turntable"]["cy"], light_z))
+    place(key.GetPrim(), (0.0, CFG["turntable"]["cy"], light_z))
     S = CFG["strips"]
     for s, side in ((-1, "Left"), (1, "Right")):
         strip = ux.defineRectLight(lights, f"Cove{side}", S["w"], S["y"][1] - S["y"][0], S["intensity"])
-        xf(strip.GetPrim(), (s * (CFG["hall"]["x"][1] - CFG["hall"]["panel_depth"] - S["off"] / 2), 0.5 * sum(S["y"]),
+        place(strip.GetPrim(), (s * (CFG["hall"]["x"][1] - CFG["hall"]["panel_depth"] - S["off"] / 2), 0.5 * sum(S["y"]),
                              S["z"] - 0.5))
     if L["dome_intensity"] > 0:
         ux.defineDomeLight(lights, "Fill", L["dome_intensity"])
@@ -855,22 +871,20 @@ def build(destination=MODEL):
     hc = CFG["honeycomb"]
     hw, h, _ = nozzle_size(hc["light_y"])
     fill = ux.defineRectLight(lights, "ContractionFill", 1.8 * hw, 0.9 * h, hc["light_intensity"])
-    xf(fill.GetPrim(), (0, hc["light_y"], 0.5 * h), Gf.Rotation(Gf.Vec3d(1, 0, 0), -90))
+    place(fill.GetPrim(), (0, hc["light_y"], 0.5 * h), Gf.Rotation(Gf.Vec3d(1, 0, 0), -90))
     # Key on the honeycomb face: high in the contraction, rotated +90 deg about X so it emits
     # upstream (+Y) and grazes the cells from above.
     hw, h, _ = nozzle_size(hc["key_y"])
     key = ux.defineRectLight(lights, "HoneycombKey", 1.6 * hw, 60.0, hc["key_intensity"])
-    xf(key.GetPrim(), (0, hc["key_y"], h - 70.0), Gf.Rotation(Gf.Vec3d(1, 0, 0), 90))
+    place(key.GetPrim(), (0, hc["key_y"], h - 70.0), Gf.Rotation(Gf.Vec3d(1, 0, 0), 90))
     # Dim fill inside the collector throat, emitting downstream (-Y) onto the diffuser walls and
     # the screen, so the intake reads as a receding duct rather than a black hole.
     cc = CFG["collector"]
     cfill = ux.defineRectLight(lights, "CollectorFill", 1.4 * cc["throat_hw"], 0.7 * cc["throat_h"],
                                cc["fill_intensity"])
-    xf(cfill.GetPrim(), (0, cc["fill_y"], 0.5 * cc["throat_h"]), Gf.Rotation(Gf.Vec3d(1, 0, 0), -90))
+    place(cfill.GetPrim(), (0, cc["fill_y"], 0.5 * cc["throat_h"]), Gf.Rotation(Gf.Vec3d(1, 0, 0), -90))
 
-    ux.saveStage(stage, comment="Open-jet test section environment. Generated; do not hand-edit.")
-    if re.search(r"\bnan\b", out.read_text(encoding="utf-8"), re.IGNORECASE):
-        raise RuntimeError(f"NaN authored in {out}")
+    save_stage(stage, out, "Open-jet test section environment. Generated; do not hand-edit.")
     print("wrote", out)
     return out
 

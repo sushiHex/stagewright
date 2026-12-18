@@ -7,11 +7,11 @@ import numpy as np
 from file_digest import file_sha256
 from gpu_work import GpuPacer
 from output_files import replacement
-from project_paths import ROOT, SCENES, MOTION_SETTINGS
+from project_paths import ROOT, SCENES, MOTION_SETTINGS, MOVIES, frame_directory
 
 PRODUCT = "Orbit360"
-FRAMES = ROOT / "build" / "frames" / "orbit360"
-VIDEO = ROOT / "build" / "out" / "orbit360.mp4"
+FRAMES = frame_directory(PRODUCT)
+VIDEO = MOVIES / f"{PRODUCT.lower()}.mp4"
 RECORD = ROOT / "build" / "checks" / "orbit360_verified.json"
 
 
@@ -56,7 +56,7 @@ def check():
 def _check():
     gpu = GpuPacer()
     import PyNvVideoCodec as nvc
-    from image_io import read_rgb
+    from image_io import ImageCodec
 
     RECORD.unlink(missing_ok=True)
     settings = MOTION_SETTINGS[PRODUCT]
@@ -66,15 +66,16 @@ def _check():
     require(all(path.is_file() for path in paths), "The numeric loop frame sequence is incomplete")
     indices = sorted({0, 1, 2, count // 4, count // 2, 3 * count // 4, count - 2, count - 1})
     source = {}
-    for i in indices:
-        with gpu.batch():
-            source[i] = read_rgb(paths[i])
-    height, width = source[0].shape[:2]
-    require(width * 9 == height * 16, "Loop output must match the camera's 16:9 aspect ratio")
-    for i in (0, 1):
-        with gpu.batch():
-            repeat = read_rgb(FRAMES / f"_loop_{i:04d}.png")
-        repeated_pose(source[i], repeat)
+    with ImageCodec() as codec:
+        for i in indices:
+            with gpu.batch():
+                source[i] = codec.read_rgb(paths[i])
+        height, width = source[0].shape[:2]
+        require(width * 9 == height * 16, "Loop output must match the camera's 16:9 aspect ratio")
+        for i in (0, 1):
+            with gpu.batch():
+                repeat = codec.read_rgb(FRAMES / f"_loop_{i:04d}.png")
+            repeated_pose(source[i], repeat)
     seam_step(source, count)
     require(all(not np.array_equal(source[0], source[i]) for i in (count // 4, count // 2, 3 * count // 4)),
             "Quarter-cycle views do not show actual camera motion")

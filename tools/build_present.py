@@ -6,7 +6,6 @@
 # QC spheres, cameras, a BasisCurves ghost of the flow domain, and one RenderProduct per camera.
 import argparse
 import math
-import re
 import sys
 from pathlib import Path
 
@@ -21,7 +20,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import meshlib as ml  # noqa: E402
-from build_env import CFG as ENV  # noqa: E402
+from build_env import CFG as ENV, place, save_stage, write_mesh  # noqa: E402
 
 from project_paths import MODEL, MOTION_SETTINGS
 
@@ -216,13 +215,8 @@ def ahmed_mesh():
     top = int(np.argmax(rings[0][:, 2] - np.abs(rings[0][:, 0]) * 1e-3))
     probe = 17 * k + top  # first body strip, top
     faces = ml.orient_outward(pts, faces, probe, (0, 0, 1))
-    front = list(range(k))
-    rear = list(range((len(rings) - 1) * k, len(rings) * k))
-    if ml.newell(pts[front]) @ np.array([0, 1.0, 0]) < 0:
-        front.reverse()
-    if ml.newell(pts[rear]) @ np.array([0, -1.0, 0]) < 0:
-        rear.reverse()
-    faces += [front, rear]
+    faces += ml.orient_outward(pts, [list(range(k))], 0, (0, 1, 0))                                   # front cap
+    faces += ml.orient_outward(pts, [list(range((len(rings) - 1) * k, len(rings) * k))], 0, (0, -1, 0))  # rear cap
     pts = pts / 10.0  # mm -> cm
     assert ml.signed_volume(pts, faces) > 0, "Ahmed body wound inward"
     return pts, faces
@@ -234,9 +228,6 @@ def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
     from pxr import Gf, Sdf, UsdGeom, Vt
     from render_product import color_product
     from usd_output import asset_identifier
-
-    # Gf.Rotation() leaves its axis undefined, which intermittently authors NaN matrices.
-    IDENTITY_ROT = Gf.Rotation(Gf.Vec3d(0, 0, 1), 0)
 
     destination = Path(destination).resolve()
     path = destination / "scenes" / SCENES[mode].name
@@ -280,29 +271,13 @@ def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
 
     props = ux.defineXform(world, "Props").GetPrim()
     ahmed = ux.defineXform(props, "AhmedBody").GetPrim()
-    ux.setLocalTransform(ahmed, Gf.Transform(Gf.Vec3d(CAR_X, CAR_Y, 0), IDENTITY_ROT,
-                                             Gf.Vec3d(AHMED_SCALE, AHMED_SCALE, AHMED_SCALE)))
-    mb = ml.MeshBuilder().add(*ahmed_mesh(), crease_deg=20.0)
-    counts, idx, pts, nval, nidx = mb.arrays()
-    body = ux.definePolyMesh(ahmed, "Body", Vt.IntArray.FromNumpy(counts), Vt.IntArray.FromNumpy(idx),
-                             Vt.Vec3fArray.FromNumpy(pts),
-                             normals=ux.Vec3fPrimvarData(UsdGeom.Tokens.faceVarying, Vt.Vec3fArray.FromNumpy(nval),
-                                                         Vt.IntArray.FromNumpy(nidx)))
-    lo, hi = mb.extent()
-    body.GetExtentAttr().Set(Vt.Vec3fArray([Gf.Vec3f(*lo.tolist()), Gf.Vec3f(*hi.tolist())]))
-    ux.bindMaterial(body.GetPrim(), m_body)
+    place(ahmed, (CAR_X, CAR_Y, 0), scale=(AHMED_SCALE,) * 3)
+    write_mesh(ahmed, "Body", ml.MeshBuilder().add(*ahmed_mesh(), crease_deg=20.0), m_body)
     a = AHMED
     pb = ml.MeshBuilder()
     for x in (a["nose_r"], slant_start()):  # nose block joint, interchangeable slant insert joint
         pb.add(*parting_line(x), crease_deg=40.0)
-    counts, idx, pts, nval, nidx = pb.arrays()
-    part = ux.definePolyMesh(ahmed, "PartingLines", Vt.IntArray.FromNumpy(counts), Vt.IntArray.FromNumpy(idx),
-                             Vt.Vec3fArray.FromNumpy(pts),
-                             normals=ux.Vec3fPrimvarData(UsdGeom.Tokens.faceVarying, Vt.Vec3fArray.FromNumpy(nval),
-                                                         Vt.IntArray.FromNumpy(nidx)))
-    lo, hi = pb.extent()
-    part.GetExtentAttr().Set(Vt.Vec3fArray([Gf.Vec3f(*lo.tolist()), Gf.Vec3f(*hi.tolist())]))
-    ux.bindMaterial(part.GetPrim(), m_parting)
+    write_mesh(ahmed, "PartingLines", pb, m_parting)
     # Model units are cm at true scale under the x AHMED_SCALE transform. The plates sit on the
     # turntable top (world Z 0.10); each stilt runs from its plate 1 cm into the body.
     z0 = (ENV["turntable"]["top"] + 0.02) / AHMED_SCALE
@@ -314,18 +289,16 @@ def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
             k += 1
             x, y = sy / 10.0, (a["L"] / 2 - sx) / 10.0
             cyl = ux.defineCylinder(ahmed, f"Stilt_{k}", a["stilt_d"] / 20.0, sh, "Z")
-            ux.setLocalTransform(cyl.GetPrim(), Gf.Transform(Gf.Vec3d(x, y, z0 + pt + sh / 2),
-                                                             IDENTITY_ROT, Gf.Vec3d(1, 1, 1)))
+            place(cyl.GetPrim(), (x, y, z0 + pt + sh / 2))
             ux.bindMaterial(cyl.GetPrim(), m_stilt)
             plate = ux.defineCylinder(ahmed, f"StiltPlate_{k}", a["plate_d"] / 20.0, pt, "Z")
-            ux.setLocalTransform(plate.GetPrim(), Gf.Transform(Gf.Vec3d(x, y, z0 + pt / 2),
-                                                               IDENTITY_ROT, Gf.Vec3d(1, 1, 1)))
+            place(plate.GetPrim(), (x, y, z0 + pt / 2))
             ux.bindMaterial(plate.GetPrim(), m_plate)
 
     qc = ux.defineXform(props, "QcSpheres").GetPrim()
     for (name, m), y in zip((("Grey18", m_grey), ("Chrome", m_chrome), ("Paint", m_paint)), QC["ys"]):
         s = ux.defineSphere(qc, name, QC["radius"])
-        ux.setLocalTransform(s.GetPrim(), Gf.Transform(Gf.Vec3d(QC["x"], y, QC["radius"]), IDENTITY_ROT, Gf.Vec3d(1, 1, 1)))
+        place(s.GetPrim(), (QC["x"], y, QC["radius"]))
         ux.bindMaterial(s.GetPrim(), m)
 
     # Flow-domain ghost: the 12 box edges as thin linear curves.
@@ -395,9 +368,7 @@ def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
         p = prod.GetPrim()
         p.CreateAttribute("omni:rtx:pt:denoising:enabled", Sdf.ValueTypeNames.Bool).Set(True)
 
-    ux.saveStage(stage, comment=f"Presentation root ({mode} to the environment). Generated; do not hand-edit.")
-    if re.search(r"\bnan\b", path.read_text(encoding="utf-8"), re.IGNORECASE):
-        raise RuntimeError(f"NaN authored in {path}")
+    save_stage(stage, path, f"Presentation root ({mode} to the environment). Generated; do not hand-edit.")
     print("wrote", path)
     return path
 

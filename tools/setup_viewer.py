@@ -8,12 +8,13 @@ import urllib.request
 
 VERSION = "6.8.2"
 URL = ("https://edge.urm.nvidia.com/artifactory/api/npm/omniverse-client-npm/"
-       "@nvidia/ov-web-rtc/-/@nvidia/ov-web-rtc-6.8.2.tgz")
+       f"@nvidia/ov-web-rtc/-/@nvidia/ov-web-rtc-{VERSION}.tgz")
+RUNTIME = Path(__file__).resolve().parents[1] / "build/deps" / f"ov-web-rtc-{VERSION}"
 INTEGRITY = "s2xNYlKg7SjxQo++MDm8aE3tuGdDHsLzaQnJzEdcI27Uf1wVwmNDueGOccJCGLk18HNsVin4+vePdJBNvnRnFQ=="
 
 
 def setup():
-    destination = Path(__file__).resolve().parents[1] / "build/deps" / f"ov-web-rtc-{VERSION}"
+    destination = RUNTIME
     blob = urllib.request.urlopen(URL, timeout=60).read()
     if base64.b64encode(hashlib.sha512(blob).digest()).decode() != INTEGRITY:
         raise ValueError("Browser runtime integrity mismatch")
