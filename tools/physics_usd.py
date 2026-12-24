@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_digest import file_sha256
 from recording import read_samples, unit_quaternions
 from output_files import new_output
-from usd_output import asset_identifier, export_new_layer
+from usd_output import export_over
 
 
 def pack(source, destination):
@@ -93,10 +93,7 @@ def export(recording):
             x, y, z, w = map(float, quat)
             translation.Set(Gf.Vec3d(*map(float, pose[:3])), time)
             orientation.Set(Gf.Quatd(w, Gf.Vec3d(x, y, z)), time)
-    layer = Sdf.Layer.CreateAnonymous()
-    layer.TransferContent(stage.GetRootLayer())
-    layer.subLayerPaths = [asset_identifier(source, recording)]
-    export_new_layer(layer, destination)
+    export_over(stage, [source], destination)
     print(f"Recorded USD replay -> {destination}")
     return destination
 

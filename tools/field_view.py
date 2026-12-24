@@ -15,7 +15,7 @@ import warp as wp
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_digest import file_sha256
-from render_product import color_product
+from render_product import color_product, preview_material
 
 
 PRIVATE = Path(__file__).resolve().parents[1] / "build/private"
@@ -61,8 +61,7 @@ def _ply(path):
         points = np.fromfile(stream, dtype="<f4", count=vertex_count * 3).reshape(-1, 3)
         faces = np.fromfile(stream, dtype=np.dtype([
             ("count", "u1"), ("indices", "<i4", (3,)), ("stl", "<u2")]), count=face_count)
-        if (len(points) != vertex_count or len(faces) != face_count or stream.read(1)
-                or not (faces["count"] == 3).all() or not np.isfinite(points).all()
+        if (not (faces["count"] == 3).all() or not np.isfinite(points).all()
                 or faces["indices"].min() < 0 or faces["indices"].max() >= vertex_count):
             raise ValueError("Invalid PLY triangle data")
     return points, np.ascontiguousarray(faces["indices"].reshape(-1))
@@ -77,28 +76,10 @@ def _mesh(stage, path, points, counts, indices):
     return mesh
 
 
-def _material(stage, name, color):
-    material = UsdShade.Material.Define(stage, f"/World/Looks/{name}")
-    shader = UsdShade.Shader.Define(stage, f"{material.GetPath()}/Surface")
-    shader.CreateIdAttr("UsdPreviewSurface")
-    diffuse = shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f)
-    shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(.45)
-    if color is None:
-        reader = UsdShade.Shader.Define(stage, f"{material.GetPath()}/Color")
-        reader.CreateIdAttr("UsdPrimvarReader_float3")
-        reader.CreateInput("varname", Sdf.ValueTypeNames.Token).Set("displayColor")
-        reader.CreateOutput("result", Sdf.ValueTypeNames.Float3)
-        diffuse.ConnectToSource(reader.ConnectableAPI(), "result")
-    else:
-        diffuse.Set(Gf.Vec3f(*color))
-    material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
-    return material
-
-
 def build(cache: Path, mesh: Path, destination: Path):
     """Write a fresh private reference.usdc and provenance.json; return its record."""
     cache, mesh, destination = Path(cache).resolve(strict=True), Path(mesh).resolve(strict=True), Path(destination).resolve()
-    if not destination.is_relative_to(PRIVATE.resolve()) or destination == PRIVATE.resolve():
+    if PRIVATE.resolve() not in destination.parents:
         raise ValueError("Field views must stay in a child directory of build/private")
     if destination.exists():
         raise FileExistsError(destination)
@@ -161,13 +142,13 @@ def build(cache: Path, mesh: Path, destination: Path):
     stage.SetEndTimeCode(0)
     UsdGeom.Scope.Define(stage, "/World/Looks")
     car = _mesh(stage, "/World/CandidateMesh", points, np.full(len(indices) // 3, 3, dtype=np.int32), indices)
-    UsdShade.MaterialBindingAPI.Apply(car.GetPrim()).Bind(_material(stage, "Candidate", (.18, .22, .27)))
+    UsdShade.MaterialBindingAPI.Apply(car.GetPrim()).Bind(preview_material(stage, "Candidate", (.18, .22, .27), .45))
     cut = _mesh(stage, "/World/SpeedSlice", surface.handle.points.numpy(),
                 surface.handle.face_vertex_counts.numpy(), surface.handle.face_vertex_indices.numpy())
     cut.CreateDoubleSidedAttr(True)
     UsdGeom.PrimvarsAPI(cut).CreatePrimvar("displayColor", Sdf.ValueTypeNames.Color3fArray,
         UsdGeom.Tokens.vertex).Set(Vt.Vec3fArray.FromNumpy(colors.numpy()))
-    UsdShade.MaterialBindingAPI.Apply(cut.GetPrim()).Bind(_material(stage, "Speed", None))
+    UsdShade.MaterialBindingAPI.Apply(cut.GetPrim()).Bind(preview_material(stage, "Speed", None, .45))
     curve_count = 0
     if trajectories is not None:
         curves = UsdGeom.BasisCurves.Define(stage, "/World/Streamlines")
@@ -177,7 +158,7 @@ def build(cache: Path, mesh: Path, destination: Path):
         curves.CreateCurveVertexCountsAttr(Vt.IntArray.FromNumpy(counts))
         curves.CreateWidthsAttr([.012])
         curves.SetWidthsInterpolation("constant")
-        UsdShade.MaterialBindingAPI.Apply(curves.GetPrim()).Bind(_material(stage, "Lines", (.95, .45, .08)))
+        UsdShade.MaterialBindingAPI.Apply(curves.GetPrim()).Bind(preview_material(stage, "Lines", (.95, .45, .08), .45))
         curve_count = len(counts)
     dome = UsdLux.DomeLight.Define(stage, "/World/Sky")
     dome.CreateIntensityAttr(500)

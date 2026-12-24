@@ -146,12 +146,9 @@ class SiteAssets:
         prim.SetCustomDataByKey("text", text)
         return prim
 
-    def reference(self, stage, path, asset, pos=(0, 0, 0), rotate=0, scale=None):
+    def reference(self, stage, path, asset, pos=(0, 0, 0), rotate=0, kit="kit_v2.usda"):
         prim = self.geometry.xform(stage, path, pos, Gf.Rotation(Gf.Vec3d(0, 0, 1), rotate))
-        kit = "kit_v2.usda" if (self.root / "assets/kit_v2.usda").exists() else "kit.usda"
         prim.GetReferences().AddReference("../assets/" + kit, "/World/" + asset)
-        if scale is not None:
-            UsdGeom.Xformable(prim).AddScaleOp().Set(Gf.Vec3f(*scale))
         prim.SetInstanceable(True)
         return prim
 
@@ -222,7 +219,7 @@ class SiteAssets:
         self.label(stage, mark+"/Entry", "01 / NORTH", (5.7, -14, .035), .52, plane="XY")
         for side in [-1, 1]:
             for i in range(8):
-                self.reference(stage, root+f"/Bollards/B{side+1}_{i}", "Bollard", (side*21, -19+i*4.5, 0))
+                self.reference(stage, root+f"/Bollards/B{side+1}_{i}", "Bollard", (side*21, -19+i*4.5, 0), kit="kit.usda")
             for i in range(3):
                 self.geometry.box(stage, root+f"/Terrace{side+1}_{i}", (side*(26.8+i*.38), 2, -.13-i*.14), (.75, 39, .22), "lightConcrete")
         for i in range(8):

@@ -10,8 +10,8 @@ def read_samples(directory, count=None):
     if (seconds.ndim != 1 or not seconds.size or poses.shape != (seconds.size, paths.size, 7)
             or (count is not None and count != seconds.size)):
         raise ValueError("Pose dimensions do not match the sample times and body paths")
-    if not np.isfinite(poses).all() or not np.any(poses[..., 3:], axis=-1).all():
-        raise ValueError("Expected finite poses and nonzero quaternions")
+    if not np.isfinite(poses).all():
+        raise ValueError("Expected finite poses")
     return list(map(str, paths)), poses, seconds
 
 

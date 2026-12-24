@@ -1,4 +1,5 @@
 """Read frozen model assessments and express geometric bounds in recorded body frames."""
+import csv
 import itertools
 import json
 
@@ -89,3 +90,11 @@ def world_anchors(joint, bodies, positions, matrices):
             yield np.broadcast_to(local, (len(positions), 3))
         else:
             yield np.einsum("tij,j->ti", matrices[:, body], local) + positions[:, body]
+
+
+def write_rows(path, rows):
+    """Write per-sample dictionaries as CSV; the first row names the columns."""
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)

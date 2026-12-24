@@ -26,9 +26,7 @@ def fresh(path, default="World"):
     stage = Usd.Stage.CreateNew(str(path))
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
-    if default:
-        prim = stage.OverridePrim("/" + default)
-        stage.SetDefaultPrim(prim)
+    stage.SetDefaultPrim(stage.OverridePrim("/" + default))
     return stage
 
 

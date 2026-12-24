@@ -30,7 +30,6 @@ import meshlib as ml  # noqa: E402
 from project_paths import MODEL
 
 OUT = MODEL / "assets" / "test_section.usda"
-TEX_DIR = OUT.parent / "textures"
 
 # ---------------------------------------------------------------------------------------------
 # Every dimension lives here (cm).
@@ -132,8 +131,7 @@ CFG = {
         "light_gap": 0.5,        # RectLight sits this far below the diffuser, emitting down (-Z)
         "pool": {"x": 300.0, "y": 800.0},  # lights over the test section, inside |x|, |y|
         "pool_intensity": 6000.0,
-        "intensity": 2200.0,
-        "dome_intensity": 0.0,   # the hall is closed, so a dome cannot reach inside; 0 omits it
+        "intensity": 2200.0,     # no dome light: the hall is closed, so one cannot reach inside
         # One smaller, brighter fixture straight over the turntable centre: a tighter source than
         # the broad panels, so the model on the turntable gets a readable contact shadow.
         "key": {"w": 100.0, "l": 220.0, "intensity": 700000.0},
@@ -181,7 +179,7 @@ def tex_perf(out, n=1024, tile=40.0, pitch=4.0, hole_r=0.8, depth=0.15, edge=0.1
     return tile
 
 
-def tex_honeycomb(out, n=1024, s=4.0, kx=4, kz=7, wall=0.5):
+def tex_honeycomb(out, s, wall, n=1024, kx=4, kz=7):
     from texture_compute import material_maps
     tx, tz = 3 * s * kx, math.sqrt(3) * s * kz
     material_maps(out, "honeycomb", 1, n, [tx, tz, s, wall])
@@ -201,12 +199,12 @@ def tex_belt(out, n=512, tile=20.0, grooves=10, seed=41):
     return tile
 
 
-def make_textures(out=TEX_DIR):
+def make_textures(out):
     """Writes every texture set; returns the tile sizes (cm per repeat) the UVs need."""
     hc = CFG["honeycomb"]
     return {
         "perf": tex_perf(out),
-        "honeycomb": tex_honeycomb(out, s=hc["cell_side"], wall=hc["cell_wall"]),
+        "honeycomb": tex_honeycomb(out, hc["cell_side"], hc["cell_wall"]),
         "concrete": tex_floor(out, "concrete", 2048, 600.0, 0.12, 0.16, 0.05, 0.50, 0.12, 1.2, 21),
         "epoxy": tex_floor(out, "epoxy", 2048, 400.0, 0.18, 0.05, 0.015, 0.30, 0.06, 0.8, 31),
         "turntable": tex_floor(out, "turntable", 1024, 300.0, 0.22, 0.03, 0.01, 0.26, 0.05, 0.0, 51),
@@ -273,8 +271,7 @@ def collector_mesh():
 
 def u_path(y, hw, h, r, n_arc=24):
     """The U profile as a 3D polyline in the plane at y (left foot, over the top, right foot)."""
-    p = ml.u_profile(hw, h, r, n_arc)
-    return np.stack([p[:, 0], np.full(len(p), y), p[:, 1]], 1)
+    return ml.at_station(ml.u_profile(hw, h, r, n_arc), y)
 
 
 def housing_parts(profile, layout, base, lod):
@@ -298,9 +295,7 @@ def housing_parts(profile, layout, base, lod):
             cap = [j + 1, j, width - 1 - j, width - 2 - j]
             faces.append(cap)
             faces.append([v + len(pts) - width for v in cap[::-1]])
-        if ml.signed_volume(pts, faces) < 0:
-            faces = [face[::-1] for face in faces]
-        return pts, faces
+        return pts, ml.orient_closed(pts, faces)
 
     for i, y in enumerate(stations):
         yield f"Frame_{i:02d}", "Steel", strip((y - half, y + half), 1.0, depth)
@@ -371,11 +366,10 @@ def honeycomb_frame():
 def flange_bolts(path, axis, hardware):
     """Matching washer and chamfered hex-head geometry along a flange centreline."""
     pitch = hardware["bolt_pitch"]
-    points, _ = ml.resample(path, pitch, margin=pitch * 0.6)
     direction = np.asarray(axis, float)
     direction /= np.linalg.norm(direction)
     bolts = []
-    for i, point in enumerate(points):
+    for i, point in enumerate(ml.resample(path, pitch, margin=pitch * 0.6)):
         bolts.append(ml.ngon_prism(point, direction, hardware["washer_r"], hardware["washer_h"], n=16))
         head = point + direction * hardware["washer_h"]
         bolts.append(ml.ngon_prism(head, direction, hardware["bolt_r"], hardware["bolt_h"],
@@ -500,13 +494,19 @@ def side_supports(stations, skin, rib):
     return out
 
 
+def settling_chamber():
+    """Outer half width and height of the settling chamber at the contraction inlet."""
+    n = CFG["nozzle"]
+    hw, h, _ = nozzle_size(n["inlet_y"])
+    m = n["wall"] + n["settling_margin"]
+    return hw + m, h + m
+
+
 def chamber_portal():
     """One heavy portal around the settling chamber, just upstream of the contraction inlet:
     two box columns on base plates, a deep header, and an outside raking brace per column."""
-    P, n = CFG["chamber_portal"], CFG["nozzle"]
-    ihw, ih, _ = nozzle_size(n["inlet_y"])
-    m = n["wall"] + n["settling_margin"]
-    xo, zt = ihw + m + 4.0, ih + m + 4.0
+    P = CFG["chamber_portal"]
+    xo, zt = (size + 4.0 for size in settling_chamber())
     c, d, hd, y = P["col"], P["depth"], P["header"], P["y"]
     out = []
     for s in (-1, 1):
@@ -632,10 +632,9 @@ def build_parts(tiles):
     part("Tunnel", "NozzleSupports", "Steel",
          *side_supports(CFG["supports"]["y"], nozzle_skin, CFG["nozzle_ribs"]["height"]))
     part("Tunnel", "ChamberPortal", "Steel", *chamber_portal())
-    ihw, ih, _ = nozzle_size(n["inlet_y"])
-    m = n["wall"] + n["settling_margin"]
+    chw, ch = settling_chamber()
     part("Tunnel", "SettlingChamber", "SettlingDark",
-         ml.chamfered_box((-ihw - m, n["inlet_y"] - 10.0, 0.0), (ihw + m, y1, ih + m), 4.0))
+         ml.chamfered_box((-chw, n["inlet_y"] - 10.0, 0.0), (chw, y1, ch), 4.0))
     hpts, hfaces, huv = honeycomb_mesh(tiles["honeycomb"])
     mb = ml.MeshBuilder().add(hpts, hfaces, uv=huv)
     parts["Tunnel"]["Honeycomb"] = (mb, "Honeycomb")
@@ -864,8 +863,6 @@ def build(destination=MODEL):
         strip = ux.defineRectLight(lights, f"Cove{side}", S["w"], S["y"][1] - S["y"][0], S["intensity"])
         place(strip.GetPrim(), (s * (CFG["hall"]["x"][1] - CFG["hall"]["panel_depth"] - S["off"] / 2), 0.5 * sum(S["y"]),
                              S["z"] - 0.5))
-    if L["dome_intensity"] > 0:
-        ux.defineDomeLight(lights, "Fill", L["dome_intensity"])
     # Inside the contraction, just downstream of the honeycomb. Rotating -90 deg about X turns
     # the light's -Z emission to world -Y (downstream) and its local Y (height) to world Z.
     hc = CFG["honeycomb"]
@@ -941,12 +938,12 @@ def check(path=OUT):
         ("upstream (nozzle exit plane to inlet face)", n["exit_y"] - d["y"][1]),
         ("upstream (lip's most downstream point)", lip_downstream - d["y"][1]),
         ("downstream (outlet face to collector lip)", d["y"][0] - c["lip_y"]),
-        ("floor (floor top z=0 to domain bottom)", d["z"][0] - 0.0),
     ]
     for label, v in rows:
         print(f"  {label:48s} {v:8.1f} cm")
-        if v <= 0 and not label.startswith("floor"):
+        if v <= 0:
             ok = False
+    print(f"  {'floor (floor top z=0 to domain bottom)':48s} {d['z'][0]:8.1f} cm")
     print("  note: the domain bottom (z = -4) sits 4 cm BELOW the floor top (z = 0). The floor is the")
     print("        jet's fourth wall, so this is the blueprint's own ground offset, not a clash.")
 

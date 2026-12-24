@@ -10,35 +10,25 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 
 def _composition(destination, layers):
     """Open an in-memory root over layers, carrying the first layer's stage metadata."""
-    from pxr import Usd
+    from pxr import Sdf, Usd
 
     if destination.exists():
         raise FileExistsError(destination)
-    original = Usd.Stage.Open(str(layers[0]))
+    first = Sdf.Layer.FindOrOpen(str(layers[0]))
     stage = Usd.Stage.CreateInMemory()
     for key in ("defaultPrim", "upAxis", "metersPerUnit", "kilogramsPerUnit",
                 "timeCodesPerSecond", "framesPerSecond", "startTimeCode", "endTimeCode"):
-        if original.HasAuthoredMetadata(key):
-            stage.SetMetadata(key, original.GetMetadata(key))
+        if first.pseudoRoot.HasInfo(key):
+            stage.SetMetadata(key, first.pseudoRoot.GetInfo(key))
     stage.GetRootLayer().subLayerPaths = [path.as_posix() for path in layers]
     return stage
-
-
-def _export(stage, output, destination, layers):
-    from pxr import Sdf
-    from usd_output import asset_identifier, export_new_layer
-
-    layer = Sdf.Layer.CreateAnonymous()
-    layer.TransferContent(stage.GetRootLayer())
-    layer.subLayerPaths = [asset_identifier(path, output) for path in layers]
-    export_new_layer(layer, destination)
-    return destination
 
 
 def view(output):
     """Compose the final save with a fixed display camera and render product."""
     from pxr import Gf, Sdf, UsdGeom
     from render_product import color_product
+    from usd_output import export_over
 
     destination = output / "scene.usda"
     layers = [output / "saves/08_logistics.usda"]
@@ -56,16 +46,20 @@ def view(output):
     _, color = color_product(stage, "/Render/Review", camera.GetPath(), (1920, 1080), 128, batch=4)
     color.GetPrim().CreateAttribute("omni:rtx:aov", Sdf.ValueTypeNames.Opaque)
     stage.GetRootLayer().documentation = "COURTYARD. Rebuilt scene with a fixed display camera."
-    return _export(stage, output, destination, layers)
+    export_over(stage, layers, destination)
+    return destination
 
 
 def motion(output, replay):
     """Compose a recorded replay over the static display scene."""
+    from usd_output import export_over
+
     destination = output / "motion.usda"
     layers = [replay.resolve(strict=True), (output / "scene.usda").resolve(strict=True)]
     stage = _composition(destination, layers)
     stage.GetRootLayer().documentation = "Recorded mechanism motion with static additions. No new physical evaluation of the additions."
-    return _export(stage, output, destination, layers)
+    export_over(stage, layers, destination)
+    return destination
 
 
 def build(output):

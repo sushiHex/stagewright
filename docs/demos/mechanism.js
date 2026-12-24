@@ -61,7 +61,6 @@ function icon(){
   play.setAttribute('aria-label',running?'Pause sequence':'Play sequence');
   document.querySelector('#symbol').setAttribute('d',running?'M6 4H10V20H6Z M14 4H18V20H14Z':'M7 4L20 12L7 20Z');
 }
-function clearTimer(){clearTimeout(timer);timer=null;}
 const buttons=(deployedButton ? images.slice(0,-1) : images).map((entry,i)=>{
   const button=document.createElement('button');
   button.textContent='Pass '+(i+1);
@@ -97,7 +96,7 @@ function drawBuild(){
   activeButtons();
 }
 function scheduleBuild(){
-  clearTimer();
+  clearTimeout(timer);
   timer=setTimeout(()=>{
     if(phase!=='build'||!running)return;
     if(index<buttons.length-1){index++;drawBuild();scheduleBuild();}
@@ -106,8 +105,8 @@ function scheduleBuild(){
 }
 function showBuild(selected,autoplay){
   physicsHud.setAttribute('hidden','');
-  clearTimer();
-  running=false;
+  clearTimeout(timer);
+  running=autoplay;
   phase='build';
   film.pause();
   index=selected;
@@ -116,14 +115,13 @@ function showBuild(selected,autoplay){
   seek.disabled=true;
   status.textContent='';
   drawBuild();
-  running=autoplay;
   icon();
   if(running)scheduleBuild();
 }
 function drawMotion(presentedTime){
   if(phase!=='motion')return;
-  if(typeof presentedTime!=='number'&&film.requestVideoFrameCallback&&(!film.paused||film.seeking))return;
-  const clock=typeof presentedTime==='number'?presentedTime:film.currentTime;
+  if(presentedTime===undefined&&film.requestVideoFrameCallback&&(!film.paused||film.seeking))return;
+  const clock=presentedTime??film.currentTime;
   const frame=Math.min(physicsData.frames.length-1,Math.max(0,Math.floor(clock*fps+1e-7)-hold));
   const seconds=physicsData.frames[frame].seconds;
   label.textContent=settings.motionLabel;
@@ -138,14 +136,13 @@ function startMotion(){
   running=true;
   status.textContent='';
   icon();
-  const started=film.play();
-  if(started)started.catch(()=>{
+  film.play().catch(()=>{
     if(phase==='motion'&&film.paused){running=false;icon();status.textContent='Use Play to start the motion.';}
   });
 }
 function showMotion(autoplay,rewind){
   physicsHud.removeAttribute('hidden');
-  clearTimer();
+  clearTimeout(timer);
   running=false;
   phase='motion';
   film.pause();
@@ -163,7 +160,7 @@ play.onclick=()=>{
   if(phase==='deployed'){showMotion(true,true);return;}
   if(phase==='build'){
     running=!running;icon();
-    if(running)scheduleBuild();else clearTimer();
+    if(running)scheduleBuild();else clearTimeout(timer);
   }else if(film.paused)startMotion();
   else{film.pause();running=false;icon();}
 };
@@ -173,7 +170,6 @@ repeatButton.onclick=()=>{
   repeatButton.setAttribute('aria-label',repeat?'Disable sequence repeat':'Enable sequence repeat');
 };
 seek.oninput=()=>{
-  if(phase!=='motion')return;
   film.currentTime=(Number(seek.value)+hold)/fps;
   drawMotion();
 };
@@ -189,13 +185,13 @@ film.addEventListener('ended',()=>{
   if(repeat){showBuild(0,true);status.textContent=settings.repeatMessage || '';}
   else{drawMotion();icon();}
 });
-for(const event of ['timeupdate','seeked','loadedmetadata'])film.addEventListener(event,drawMotion);
+for(const event of ['timeupdate','seeked','loadedmetadata'])film.addEventListener(event,()=>drawMotion());
 film.addEventListener('error',()=>{
   if(phase==='motion'){running=false;icon();status.textContent='The motion file did not load.';}
 });
 function frame(now,metadata){drawMotion(metadata.mediaTime);film.requestVideoFrameCallback(frame);}
 if(film.requestVideoFrameCallback)film.requestVideoFrameCallback(frame);
 showBuild(0,false);
-function halt(){clearTimer();film.pause();running=false;icon();}
+function halt(){clearTimeout(timer);film.pause();running=false;icon();}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)halt();});
 window.addEventListener('pagehide',halt);

@@ -19,9 +19,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from usd_output import asset_identifier
-from project_paths import MODEL, PUBLIC_STILLS, STILLS as OUT_DIR
+from project_paths import PUBLIC_STILLS, SCENE, STILLS as OUT_DIR
 
-DEFAULT_SCENE = MODEL / "scenes" / "present.usda"
 ALL_PRODUCTS = ("Hero", "Detail", "Main", "Wake")
 GHOST_DEFAULT = {"Main"}
 DEFAULT_SAMPLE_BATCH = 4
@@ -45,7 +44,12 @@ def iteration_samples(spp, sample_batch):
     return gcd(spp, sample_batch) if spp > 0 else None
 
 
-def write_override(scene, products, res, spp, ghost, qc, out_dir=OUT_DIR,
+def step_cap(max_steps, spp):
+    """The requested step cap, or 4 x spp + 64 with spp counted as at least 64."""
+    return max_steps or 4 * max(spp, 64) + 64
+
+
+def write_override(scene, products, res, spp, ghost=False, qc=False, out_dir=OUT_DIR,
                    sample_batch=DEFAULT_SAMPLE_BATCH):
     batch = iteration_samples(spp, sample_batch)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -84,10 +88,9 @@ over "Render"
         lines += [f'    over "{p}"', "    {"]
         if res:
             lines.append(f"        uniform int2 resolution = ({res[0]}, {res[1]})")
-        if spp:
-            lines.append(f"        custom uint omni:rtx:pt:samplesPerPixel = {spp}")
         if batch is not None:
-            lines.append(f"        custom int omni:rtx:pt:samplesPerIteration = {batch}")
+            lines += [f"        custom uint omni:rtx:pt:samplesPerPixel = {spp}",
+                      f"        custom int omni:rtx:pt:samplesPerIteration = {batch}"]
         lines.append("    }")
     lines.append("}")
     with tempfile.NamedTemporaryFile(mode="w", prefix="_override_", suffix=".usda",
@@ -116,14 +119,16 @@ def render_batch(rtx, scene, products, res, spp, ghost, max_steps, tag, qc, out_
     with override_layer(scene, products, res, spp, ghost, qc, out_dir, sample_batch) as layer, \
             rt.loaded_scene(rtx, "stills", layer):
         images, status = rt.converge(rtx, names, ordinal=1, delta_time=1 / 30, max_steps=max_steps)
+    missing = []
     for path, name in names.items():
         if path not in images:
             print(f"{name}: no frame captured (last status {status.get(path)})")
+            missing.append(name)
             continue
         dst = out_dir / f"{tag}{name.lower()}.png"
         write_rgb(dst, images[path])
         print(f"{name} -> {dst}")
-    return [name for path, name in names.items() if path not in images]
+    return missing
 
 
 def render(scene, products, res, spp, max_steps, ghost_for, qc=False, prefix="", out_dir=OUT_DIR,
@@ -131,7 +136,7 @@ def render(scene, products, res, spp, max_steps, ghost_for, qc=False, prefix="",
     """Render every product; returns the products that produced no frame."""
     if "/" in prefix or "\\" in prefix or ":" in prefix:
         raise ValueError("Use --out for the directory and --prefix for the file name")
-    custom = scene.resolve() != DEFAULT_SCENE.resolve()
+    custom = scene.resolve() != SCENE.resolve()
     tag = prefix + (f"{scene.stem}_" if custom else "")
     if custom and out_dir.resolve() == OUT_DIR.resolve():
         protected = {f"final_{name}" for name in PUBLIC_STILLS}
@@ -140,10 +145,10 @@ def render(scene, products, res, spp, max_steps, ghost_for, qc=False, prefix="",
     import rtx as rt
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    batches = [(True, [p for p in products if p in ghost_for]), (False, [p for p in products if p not in ghost_for])]
     missing = []
     with rt.open_renderer() as rtx:
-        for ghost, prods in batches:
+        for ghost in (True, False):
+            prods = [p for p in products if (p in ghost_for) == ghost]
             if prods:
                 missing += render_batch(rtx, scene, prods, res, spp, ghost, max_steps, tag, qc, out_dir, sample_batch)
     return missing
@@ -151,7 +156,7 @@ def render(scene, products, res, spp, max_steps, ghost_for, qc=False, prefix="",
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--scene", type=Path, default=DEFAULT_SCENE)
+    ap.add_argument("--scene", type=Path, default=SCENE)
     ap.add_argument("--products", default=",".join(ALL_PRODUCTS))
     ap.add_argument("--res", type=lambda value: None if value == "scene" else resolution(value),
                     default="960x540", help="WxH, or 'scene' to keep the authored resolution")
@@ -175,7 +180,7 @@ def main():
     if not a.scene.is_file():
         ap.error(f"scene does not exist: {a.scene}")
     ghost_for = {"auto": GHOST_DEFAULT, "on": set(products), "off": set()}[a.ghost]
-    missing = render(a.scene.resolve(), products, a.res, a.spp, a.max_steps or 4 * max(a.spp, 64) + 64, ghost_for,
+    missing = render(a.scene.resolve(), products, a.res, a.spp, step_cap(a.max_steps, a.spp), ghost_for,
                      a.qc, a.prefix, a.out.resolve(), a.sample_batch)
     if missing:
         print(f"FAILED: no frame captured for {', '.join(missing)}")

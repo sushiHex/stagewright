@@ -22,8 +22,6 @@ def prepare(source: Path, destination: Path, width=960, height=540, spp=16):
     if min(width, height, spp) < 1:
         raise ValueError("Resolution and sample count must be positive")
     original = Usd.Stage.Open(str(source))
-    if not original:
-        raise ValueError(f"Cannot open USD stage: {source}")
     if original.GetPrimAtPath("/StagewrightView"):
         raise ValueError("The source already uses the app-owned /StagewrightView namespace")
 

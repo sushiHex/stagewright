@@ -24,7 +24,7 @@ from build_env import CFG as ENV, place, save_stage, write_mesh  # noqa: E402
 
 from project_paths import MODEL, MOTION_SETTINGS
 
-SCENES = {"reference": MODEL / "scenes" / "present.usda", "payload": MODEL / "scenes" / "present_payload.usda"}
+SCENES = {"reference": "present.usda", "payload": "present_payload.usda"}  # file names under scenes/
 
 # ---------------------------------------------------------------------------------------------
 # Config (cm unless noted)
@@ -68,19 +68,11 @@ QC = {"radius": 25.0, "x": -250.0, "ys": (CAR_Y + 80.0, CAR_Y, CAR_Y - 80.0)}
 
 CAMERAS = {
     # name: eye, target, focal (mm), horizontal aperture (mm), lens f-stop for depth of field
-    # (0 = pinhole; focus is the eye-to-target distance)
-    "Hero": ((-560.0, -680.0, 100.0), (0.0, 640.0, 250.0), 20.0, 36.0, 0.0),
-    "Detail": ((-680.0, 500.0, 160.0), (-410.0, 900.0, 330.0), 30.0, 36.0, 2.8),
+    # (0 = pinhole; focus is the eye-to-target distance), shutter time (s; see expose)
+    "Hero": ((-560.0, -680.0, 100.0), (0.0, 640.0, 250.0), 20.0, 36.0, 0.0, 0.02),
+    "Detail": ((-680.0, 500.0, 160.0), (-410.0, 900.0, 330.0), 30.0, 36.0, 2.8, 0.014),
     # Beside the model, looking downstream at the collector bell mouth.
-    "Wake": ((-470.0, 650.0, 170.0), (30.0, -1100.0, 280.0), 24.0, 36.0, 0.0),
-}
-# Explicit photographic exposure for our cameras (ovrtx reads the UsdGeomCamera exposure:*
-# attributes; the bare `exposure` EV attribute has no effect). ovrtx's implicit default is
-# f/5, 1/50 s, ISO 100. The CameraMAIN_00 copy takes only pose and lens from the blueprint (see MAIN).
-EXPOSURE = {
-    "Hero": {"fStop": 5.0, "time": 0.02, "iso": 100.0, "responsivity": 1.0},
-    "Detail": {"fStop": 5.0, "time": 0.014, "iso": 100.0, "responsivity": 1.0},
-    "Wake": {"fStop": 5.0, "time": 0.02, "iso": 100.0, "responsivity": 1.0},
+    "Wake": ((-470.0, 650.0, 170.0), (30.0, -1100.0, 280.0), 24.0, 36.0, 0.0, 0.02),
 }
 # Pose and lens copied from the blueprint stage contract (layers/Cameras.usda, CameraMAIN_00). Its
 # exposure (responsivity 1.103, auto-exposure API) and far clip (1e7) are NOT copied.
@@ -102,8 +94,7 @@ DOLLY = {
     **MOTION_SETTINGS["Dolly"],
     "eye": ((-60.0, -1000.0, 45.0), (-680.0, -950.0, 110.0), (-680.0, 180.0, 180.0), (-500.0, 550.0, 220.0)),
     "target": ((0.0, 40.0, 80.0), (0.0, 93.0, 100.0), (0.0, 93.0, 110.0), (0.0, 93.0, 105.0)),
-    "focal": 20.0, "h_ap": 36.0,
-    "exposure": {"fStop": 5.0, "time": 0.02, "iso": 100.0, "responsivity": 1.0},
+    "focal": 20.0, "h_ap": 36.0, "shutter": 0.02,
     "min_clearance": 30.0,  # cm, from every gprim's world box (environment and props)
 }
 
@@ -122,9 +113,8 @@ ORBIT = {
                (CAR_X, 150.0, 160.0), (CAR_X, 40.0, 120.0),
                (CAR_X, -120.0, 100.0), (CAR_X, -150.0, 100.0),
                (CAR_X, 100.0, 135.0), (CAR_X, 300.0, 140.0)),
-    "focal": 18.0, "h_ap": DOLLY["h_ap"],
-    "max_body_frame": (0.65, 0.65),
-    "exposure": dict(DOLLY["exposure"]), "min_clearance": 30.0,
+    "focal": 18.0, "h_ap": DOLLY["h_ap"], "shutter": DOLLY["shutter"],
+    "max_body_frame": (0.65, 0.65), "min_clearance": 30.0,
 }
 
 
@@ -158,6 +148,9 @@ def orbit_pose(frame):
     return closed_spline(ORBIT["eye"], phase), closed_spline(ORBIT["target"], phase)
 
 
+MOTIONS = (("Dolly", DOLLY, dolly_pose), ("Orbit360", ORBIT, orbit_pose))
+
+
 # ---------------------------------------------------------------------------------------------
 # Ahmed body mesh (true scale, cm). Nose faces +Y, into the oncoming flow.
 # ---------------------------------------------------------------------------------------------
@@ -179,37 +172,31 @@ def section(x):
     return W / 2 - d, clr + d, zt
 
 
+def body_ring(x, off=0.0):
+    """The body's cross-section at x mm from the nose, grown outward by off."""
+    hw, zb, zt = section(x)
+    return ml.at_station(ml.rounded_rect(hw + off, zb - off, zt + off, AHMED["edge_r"] + off), AHMED["L"] / 2 - x)
+
+
 def parting_line(x):
     """A thin dark band around the body at x mm from the nose: a model's split line. Each edge
     follows the section at its own station, so the band hugs the nose curve and the slant."""
-    a = AHMED
-    w, o = a["parting_w"] / 2, a["parting_proud"]
-    rings = []
-    for xx, off in ((x - w, -0.6), (x - w, o), (x + w, o), (x + w, -0.6)):
-        hw, zb, zt = section(xx)
-        p = ml.rounded_rect(hw + off, zb - off, zt + off, a["edge_r"] + off, 6)
-        rings.append(np.stack([p[:, 0], np.full(len(p), a["L"] / 2 - xx), p[:, 1]], 1))
+    w, o = AHMED["parting_w"] / 2, AHMED["parting_proud"]
+    rings = [body_ring(xx, off) for xx, off in ((x - w, -0.6), (x - w, o), (x + w, o), (x + w, -0.6))]
     k = len(rings[0])
     pts = np.vstack(rings)
     faces = [[i * k + j, i * k + (j + 1) % k, ((i + 1) % 4) * k + (j + 1) % k, ((i + 1) % 4) * k + j]
              for i in range(4) for j in range(k)]
-    if ml.signed_volume(pts, faces) < 0:
-        faces = [f[::-1] for f in faces]
-    return pts / 10.0, faces
+    return pts / 10.0, ml.orient_closed(pts, faces)
 
 
 def ahmed_mesh():
-    a = AHMED
-    L, R = a["L"], a["nose_r"]
+    R = AHMED["nose_r"]
     slant_x = slant_start()
 
     xs = [R - R * math.cos(al) for al in np.linspace(0, math.pi / 2, 17)]
-    xs += [0.5 * (R + slant_x), slant_x, L]
-    rings = []
-    for x in xs:
-        hw, zb, zt = section(x)
-        p = ml.rounded_rect(hw, zb, zt, a["edge_r"], 6)
-        rings.append(np.stack([p[:, 0], np.full(len(p), L / 2 - x), p[:, 1]], 1))
+    xs += [0.5 * (R + slant_x), slant_x, AHMED["L"]]
+    rings = [body_ring(x) for x in xs]
     pts, faces = ml.loft(rings, closed=True)
     k = len(rings[0])
     top = int(np.argmax(rings[0][:, 2] - np.abs(rings[0][:, 0]) * 1e-3))
@@ -223,6 +210,16 @@ def ahmed_mesh():
 
 
 # ---------------------------------------------------------------------------------------------
+def expose(camera, seconds):
+    """Explicit photographic exposure at f/5 and ISO 100 (ovrtx reads the UsdGeomCamera exposure:*
+    attributes; the bare `exposure` EV attribute has no effect). ovrtx's implicit default is
+    f/5, 1/50 s, ISO 100; the CameraMAIN_00 copy keeps it (see MAIN)."""
+    camera.CreateExposureFStopAttr(5.0)
+    camera.CreateExposureTimeAttr(seconds)
+    camera.CreateExposureIsoAttr(100.0)
+    camera.CreateExposureResponsivityAttr(1.0)
+
+
 def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
     import usdex.core as ux
     from pxr import Gf, Sdf, UsdGeom, Vt
@@ -230,7 +227,7 @@ def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
     from usd_output import asset_identifier
 
     destination = Path(destination).resolve()
-    path = destination / "scenes" / SCENES[mode].name
+    path = destination / "scenes" / SCENES[mode]
     asset_path = destination / "assets" / "test_section.usda" if asset_path is None else Path(asset_path).resolve()
     asset = asset_identifier(asset_path, path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -315,17 +312,13 @@ def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
 
     cams = ux.defineScope(world, "Cameras").GetPrim()
     cam_paths = {}
-    for name, (eye, target, focal, hap, fstop) in CAMERAS.items():
+    for name, (eye, target, focal, hap, fstop, shutter) in CAMERAS.items():
         view = Gf.Matrix4d().SetLookAt(Gf.Vec3d(*eye), Gf.Vec3d(*target), Gf.Vec3d(0, 0, 1))
         focus = float(np.linalg.norm(np.subtract(target, eye)))
         gc = Gf.Camera(view.GetInverse(), Gf.Camera.Perspective, hap, hap * 9 / 16, 0, 0, focal,
                        Gf.Range1f(5, 100000), fStop=fstop, focusDistance=focus)
         cam = ux.defineCamera(cams, name, gc)
-        ex = EXPOSURE[name]
-        cam.CreateExposureFStopAttr(ex["fStop"])
-        cam.CreateExposureTimeAttr(ex["time"])
-        cam.CreateExposureIsoAttr(ex["iso"])
-        cam.CreateExposureResponsivityAttr(ex["responsivity"])
+        expose(cam, shutter)
         cam_paths[name] = cam.GetPath()
     main = UsdGeom.Camera.Define(stage, cams.GetPath().AppendChild("CameraMAIN_00"))
     main.CreateFocalLengthAttr(MAIN["focal"])
@@ -339,17 +332,13 @@ def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
 
     stage.SetStartTimeCode(0)
     end_time = 0.0
-    for name, config, pose_at in (("Dolly", DOLLY, dolly_pose), ("Orbit360", ORBIT, orbit_pose)):
+    for name, config, pose_at in MOTIONS:
         camera = UsdGeom.Camera.Define(stage, cams.GetPath().AppendChild(name))
         camera.CreateFocalLengthAttr(config["focal"])
         camera.CreateHorizontalApertureAttr(config["h_ap"])
         camera.CreateVerticalApertureAttr(config["h_ap"] * 9 / 16)
         camera.CreateClippingRangeAttr(Gf.Vec2f(5, 100000))
-        ex = config["exposure"]
-        camera.CreateExposureFStopAttr(ex["fStop"])
-        camera.CreateExposureTimeAttr(ex["time"])
-        camera.CreateExposureIsoAttr(ex["iso"])
-        camera.CreateExposureResponsivityAttr(ex["responsivity"])
+        expose(camera, config["shutter"])
         pose = camera.AddTransformOp()
         step = stage.GetTimeCodesPerSecond() / config["fps"]
         samples = config["frames"] + int(config["loop"])
@@ -413,11 +402,12 @@ def check_dolly(stage, camera_name="Dolly", config=None):
         print(f"{camera_name}: interpolated-position clearance bound {lower_bound:.1f} cm")
 
 
-def check_stilts(stage, margin=2.0):
+def check_stilts(stage):
     """Refuse Ahmed stilt base plates that touch a belt unit's frame or slot (they must stand on bare
     turntable), or that leave the turntable."""
     from pxr import Usd, UsdGeom
 
+    margin = 2.0  # cm
     cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_, UsdGeom.Tokens.render])
     belts = []
     for name in ("RollingRoadPlates", "RollingRoadSlot", "WheelBeltFrames", "WheelBeltSlots"):
@@ -458,6 +448,6 @@ if __name__ == "__main__":
             from pxr import Usd
 
             stage = Usd.Stage.Open(str(path))
-            check_dolly(stage)
-            check_dolly(stage, "Orbit360", ORBIT)
+            for name, config, _ in MOTIONS:
+                check_dolly(stage, name, config)
             check_stilts(stage)

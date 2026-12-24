@@ -11,7 +11,6 @@
   "drive_damping": 1200000.0,
   "drive_max_force": 40000000.0,
   "body_masses_kg": {"DriveYoke": 4500.0, "Roof": 7500.0, "SouthWall": 3500.0},
-  "steps": 2400,
   "fps": 120,
   "opening_condition": {
     "name": "Court C01",

@@ -4,6 +4,7 @@ Use the isolated physics Python. Bundle input and export recordings with
 physics_usd.py in the author environment. This process never imports pxr or a renderer.
 """
 import argparse
+import contextlib
 import importlib.metadata
 import json
 from pathlib import Path
@@ -51,20 +52,21 @@ def simulate(scene_file, output, steps, fps):
     schemas = [str(provider.locate_file(f).parent) for f in provider.files
                if f.name == "plugInfo.json"]
     ovstage.population.register_usd_schemas(schemas)
-    stage = ovstage.Stage("physics")
-    physics = None
-    attached = False
     samples, paths, devices = [], None, set()
     source_hash = file_sha256(scene_file)
-    try:
+    # Cleanup runs in reverse order: detach the stage, then destroy the solver and the stage.
+    with contextlib.ExitStack() as cleanup:
+        stage = ovstage.Stage("physics")
+        cleanup.callback(stage.destroy)
         ovstage.population.open_usd(stage, str(scene_file), ordinal=1,
                                    domains=ovstage.PopulationDomain.ALL)
         stage.advance_write_floor(ordinal=1).wait()
         # Pose-only worker: DirectGPU keeps simulation-state reads on CUDA.
         physics = ovphysx.PhysX(active_cuda_gpus="0", config=ovphysx.PhysXConfig(
             carbonite_overrides={"/physics/suppressReadback": True}))
+        cleanup.callback(physics.destroy)
         physics.wait_task(physics.attach_ovstage(stage, read_ordinal=1))
-        attached = True
+        cleanup.callback(lambda: physics.wait_task(physics.detach_ovstage()))
         for _ in range(steps):
             with gpu.batch():
                 physics.step_sync(1 / fps)
@@ -81,16 +83,6 @@ def simulate(scene_file, output, steps, fps):
             if not np.isfinite(sample).all():
                 raise RuntimeError("Non-finite simulation pose")
             samples.append(sample)
-    finally:
-        try:
-            if physics is not None:
-                try:
-                    if attached:
-                        physics.wait_task(physics.detach_ovstage())
-                finally:
-                    physics.destroy()
-        finally:
-            stage.destroy()
     if file_sha256(scene_file) != source_hash:
         raise RuntimeError("Input scene changed during execution")
     np.savez(output / "poses.npz", paths=np.array(paths), poses=np.array(samples),

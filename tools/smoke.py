@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 def make():
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
-    from render_product import color_product
+    from render_product import color_product, preview_material
 
     s = Usd.Stage.CreateInMemory()
     s.SetDefaultPrim(UsdGeom.Xform.Define(s, "/World").GetPrim())
@@ -30,24 +30,15 @@ def make():
     box = UsdGeom.Cube.Define(s, "/World/Test")
     box.CreateSizeAttr(100)
     box.AddTranslateOp().Set(Gf.Vec3d(0, 0, 51))
-
-    def bind_preview(prim, name, color, roughness=None):
-        mat = UsdShade.Material.Define(s, f"/World/Looks/{name}")
-        sh = UsdShade.Shader.Define(s, f"/World/Looks/{name}/Surface")
-        sh.CreateIdAttr("UsdPreviewSurface")
-        sh.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*color))
-        if roughness is not None:
-            sh.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(roughness)
-        mat.CreateSurfaceOutput().ConnectToSource(sh.ConnectableAPI(), "surface")
-        UsdShade.MaterialBindingAPI.Apply(prim).Bind(mat)
-
-    bind_preview(box.GetPrim(), "Blue", (0.08, 0.3, 0.65), 0.35)
+    blue = preview_material(s, "Blue", (0.08, 0.3, 0.65), 0.35)
+    UsdShade.MaterialBindingAPI.Apply(box.GetPrim()).Bind(blue)
 
     # Off-axis marker: without it the scene is 4-fold symmetric and a 90-degree orbit looks static.
     mark = UsdGeom.Sphere.Define(s, "/World/Marker")
     mark.CreateRadiusAttr(40)
     mark.AddTranslateOp().Set(Gf.Vec3d(150, -150, 40))
-    bind_preview(mark.GetPrim(), "Red", (0.8, 0.05, 0.05))
+    red = preview_material(s, "Red", (0.8, 0.05, 0.05))
+    UsdShade.MaterialBindingAPI.Apply(mark.GetPrim()).Bind(red)
 
     dome = UsdLux.DomeLight.Define(s, "/World/Sky")
     dome.CreateIntensityAttr(300)

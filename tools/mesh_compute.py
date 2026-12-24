@@ -166,7 +166,7 @@ def _loft(k: int, segs: int, flip: int, out: wp.array(dtype=int, ndim=2)):
         out[f, 3] = a
 
 
-def loft_faces(rings, k, closed, flip):
+def loft_faces(rings, k, closed, flip=False):
     segs = k if closed else k - 1
     out = wp.empty(((rings - 1) * segs, 4), dtype=int, device=DEVICE)
     wp.launch(_loft, (rings - 1, segs), inputs=[k, segs, int(flip), out], device=DEVICE)
@@ -200,29 +200,24 @@ def rings(center, axis, radii, heights, n, spin=0., xy=False):
 
 @wp.kernel
 def _sweep(path: wp.array(dtype=wp.vec3d), section: wp.array(dtype=wp.vec2d), b: wp.vec3d,
-           closed: int, count: int, width: int, out: wp.array(dtype=wp.vec3d)):
+           count: int, width: int, out: wp.array(dtype=wp.vec3d)):
     i, j = wp.tid()
-    before, after = i - 1, i + 1
-    if closed == 1:
-        before, after = (i + count - 1) % count, (i + 1) % count
-    else:
-        before, after = wp.max(before, 0), wp.min(after, count - 1)
-    t = wp.normalize(path[after] - path[before])
+    t = wp.normalize(path[wp.min(i + 1, count - 1)] - path[wp.max(i - 1, 0)])
     normal = wp.normalize(wp.cross(t, b))
     out[i * width + j] = path[i] + section[j][0] * normal + section[j][1] * b
 
 
-def sweep_rings(path, section, binormal, closed):
+def sweep_rings(path, section, binormal):
     p, sec = vectors(path), vectors(section, 2)
     b = wp.normalize(wp.vec3d(*binormal))
     out = wp.empty(len(path) * len(section), dtype=wp.vec3d, device=DEVICE)
-    wp.launch(_sweep, (len(path), len(section)), inputs=[p, sec, b, int(closed), len(path), len(section), out], device=DEVICE)
+    wp.launch(_sweep, (len(path), len(section)), inputs=[p, sec, b, len(path), len(section), out], device=DEVICE)
     return out.numpy().reshape(len(path), len(section), 3)
 
 
 @wp.kernel
 def _resample(path: wp.array(dtype=wp.vec3d), count: int, total: wp.float64, margin: wp.float64,
-              targets: int, out: wp.array(dtype=wp.vec3d), tangent: wp.array(dtype=wp.vec3d)):
+              targets: int, out: wp.array(dtype=wp.vec3d)):
     j = wp.tid()
     at = margin + (wp.float64(j) + wp.float64(0.5)) * ((total - wp.float64(2.0) * margin) / wp.float64(targets))
     previous = wp.float64(0.0)
@@ -236,7 +231,6 @@ def _resample(path: wp.array(dtype=wp.vec3d), count: int, total: wp.float64, mar
     delta = path[index + 1] - path[index]
     length = wp.max(wp.length(delta), wp.float64(1e-9))
     out[j] = path[index] + ((at - previous) / length) * delta
-    tangent[j] = delta / length
 
 
 @wp.kernel
@@ -254,6 +248,5 @@ def resample(path, spacing, margin):
     total = float(length.numpy()[0])
     count = max(1, int((total - 2 * margin) // spacing) + 1)
     out = wp.empty(count, dtype=wp.vec3d, device=DEVICE)
-    tangent = wp.empty_like(out)
-    wp.launch(_resample, count, inputs=[p, len(path), total, margin, count, out, tangent], device=DEVICE)
-    return out.numpy(), tangent.numpy()
+    wp.launch(_resample, count, inputs=[p, len(path), total, margin, count, out], device=DEVICE)
+    return out.numpy()

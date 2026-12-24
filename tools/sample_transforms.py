@@ -26,10 +26,17 @@ def sample(source, poses, render_layer=None):
     for destination, seconds in poses:
         if destination.exists():
             raise FileExistsError(destination)
-        if source == destination or not math.isfinite(seconds):
-            raise ValueError("Use a new output path and a finite source time")
+        if not math.isfinite(seconds):
+            raise ValueError("Use a finite source time")
     original = Usd.Stage.Open(str(source))
     base = source if render_layer is None else render_layer.resolve(strict=True)
+    # One stage serves every pose: each pose rewrites the same attributes before its export.
+    result = Usd.Stage.CreateInMemory()
+    result.GetRootLayer().subLayerPaths = [base.as_posix()]
+    for key in ("upAxis", "metersPerUnit", "kilogramsPerUnit", "timeCodesPerSecond", "framesPerSecond", "defaultPrim"):
+        value = original.GetMetadata(key)
+        if value is not None:
+            result.SetMetadata(key, value)
     animated = []
     for prim in original.Traverse(Usd.TraverseInstanceProxies()):
         for attr in prim.GetAttributes():
@@ -39,17 +46,11 @@ def sample(source, poses, render_layer=None):
                 raise ValueError(f"Only transform animation is supported: {attr.GetPath()}")
             if prim.IsInstanceProxy():
                 raise ValueError(f"Animated instance-proxy transforms are unsupported: {attr.GetPath()}")
-            animated.append((prim.GetPath(), attr))
+            target = result.OverridePrim(prim.GetPath()).CreateAttribute(attr.GetName(), attr.GetTypeName())
+            animated.append((attr, target))
     for destination, seconds in poses:
         time = Usd.TimeCode(seconds * original.GetTimeCodesPerSecond())
-        result = Usd.Stage.CreateInMemory()
-        result.GetRootLayer().subLayerPaths = [base.as_posix()]
-        for key in ("upAxis", "metersPerUnit", "kilogramsPerUnit", "timeCodesPerSecond", "framesPerSecond", "defaultPrim"):
-            value = original.GetMetadata(key)
-            if value is not None:
-                result.SetMetadata(key, value)
-        for path, attr in animated:
-            target = result.OverridePrim(path).CreateAttribute(attr.GetName(), attr.GetTypeName())
+        for attr, target in animated:
             value = attr.Get(time)
             if value is None:
                 target.Block()
