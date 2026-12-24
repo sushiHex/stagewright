@@ -106,7 +106,7 @@ function angleGauge(id,degrees){
  field(id+'-needle').setAttribute('x2',18+43*Math.cos(radians));field(id+'-needle').setAttribute('y2',52+43*Math.sin(radians));
 }
 function update(time){
- const frame=Math.min(telemetry.loop_frames.length-1,Math.max(0,Math.floor(time*telemetry.video_fps+1e-6)));
+ const frame=Math.min(telemetry.loop_frames.length-1,Math.max(0,Math.floor(time*telemetry.video_fps+1e-3)));
  const source=telemetry.loop_frames[frame],simulation=telemetry.source_times[source];
  let low=0,high=telemetry.samples.length-1;
  while(low<high){const mid=Math.ceil((low+high)/2);if(telemetry.samples[mid][0]<=simulation+1e-8)low=mid;else high=mid-1;}
@@ -123,7 +123,7 @@ video.addEventListener('pause',()=>playIcon(false));video.addEventListener('play
 play.onclick=()=>{if(video.paused)video.play().catch(()=>{});else video.pause();};
 seek.oninput=()=>{
  const last=telemetry.source_times.length-1,position=Number(seek.value);
- const back=video.currentTime*telemetry.video_fps>=telemetry.reverse_start;
+ const back=video.currentTime*telemetry.video_fps+1e-3>=telemetry.reverse_start;
  timeline(position,back);
  const frame=back?telemetry.reverse_start+last-1-position:telemetry.head_hold-1+position;
  video.currentTime=Math.max(0,Math.min(telemetry.loop_frames.length-1,frame))/telemetry.video_fps;
