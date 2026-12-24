@@ -13,9 +13,9 @@ under ignored `build/`; it is not a packaged model.
 
 ## Start here
 
-- Read `docs/plan.md` (active experiment first), then the top of `docs/handoff.md`. The handoff is a
-  long reverse-chronological log; read only "Where things stand" unless a task needs older history.
-  GitHub Issues and Milestones hold the live status.
+- Read `docs/plan.md` (active experiment first), then `docs/handoff.md`: the current state, the rebuild
+  order and implementation notes. Keep it short and public: no session log, no measurements or paths
+  from private work. GitHub Issues and Milestones hold the live status.
 - **Check the checkout before trusting local files.** Run `git fetch` and
   `git rev-list --left-right --count HEAD...origin/main`. The owner's primary checkout can sit on an
   old branch, behind `main`, with preserved uncommitted edits and untracked copies of files that
