@@ -122,7 +122,7 @@ function drawMotion(presentedTime){
   if(phase!=='motion')return;
   if(presentedTime===undefined&&film.requestVideoFrameCallback&&(!film.paused||film.seeking))return;
   const clock=presentedTime??film.currentTime;
-  const frame=Math.min(physicsData.frames.length-1,Math.max(0,Math.floor(clock*fps+1e-7)-hold));
+  const frame=Math.min(physicsData.frames.length-1,Math.max(0,Math.floor(clock*fps+1e-3)-hold));
   const seconds=physicsData.frames[frame].seconds;
   label.textContent=settings.motionLabel;
   reading.textContent='Source '+seconds.toFixed(2)+' s'+(settings.speedLabel || '');

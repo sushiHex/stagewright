@@ -106,7 +106,7 @@ function angleGauge(id,degrees){
  field(id+'-needle').setAttribute('x2',18+43*Math.cos(radians));field(id+'-needle').setAttribute('y2',52+43*Math.sin(radians));
 }
 function update(time){
- const frame=Math.min(telemetry.loop_frames.length-1,Math.max(0,Math.floor(time*telemetry.video_fps+1e-6)));
+ const frame=Math.min(telemetry.loop_frames.length-1,Math.max(0,Math.floor(time*telemetry.video_fps+1e-3)));
  const source=telemetry.loop_frames[frame],simulation=telemetry.source_times[source];
  let low=0,high=telemetry.samples.length-1;
  while(low<high){const mid=Math.ceil((low+high)/2);if(telemetry.samples[mid][0]<=simulation+1e-8)low=mid;else high=mid-1;}
