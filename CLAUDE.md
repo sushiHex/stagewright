@@ -13,9 +13,9 @@ under ignored `build/`; it is not a packaged model.
 
 ## Start here
 
-- Read `docs/plan.md` (active experiment first), then `docs/handoff.md`: the current state, the rebuild
-  order and implementation notes. Keep it short and public: no session log, no measurements or paths
-  from private work. GitHub Issues and Milestones hold the live status.
+- Read `docs/plan.md` for the design rules, then `docs/handoff.md` for the current state, the rebuild
+  order and implementation notes. Keep both short and public: no session or approval log, no measurements
+  or paths from private work. GitHub Issues and Milestones hold the live status.
 - **Check the checkout before trusting local files.** Run `git fetch` and
   `git rev-list --left-right --count HEAD...origin/main`. The owner's primary checkout can sit on an
   old branch, behind `main`, with preserved uncommitted edits and untracked copies of files that
@@ -66,7 +66,7 @@ model registry. `publish.py` and `observe.py` form the optional live observer (`
 The wind-tunnel model is a presentation-quality open-jet automotive wind tunnel test section, authored in OpenUSD and rendered
 headless with NVIDIA RTX (`ovrtx`). It is built to drop into the environment slot of NVIDIA's
 real-time wind tunnel blueprint (`NVIDIA-Omniverse-blueprints/digital-twins-for-fluid-simulation`)
-through one override layer. The plan and task list are in `docs/plan.md`. Read it before starting work.
+through one override layer. Its design rules are in `docs/plan.md`. Read them before starting work.
 
 ## Design principle
 
@@ -162,7 +162,7 @@ reject it and the evidence to keep.
 
 The target (2026-10-26) is a 100% NVIDIA pipeline: OpenUSD Exchange SDK, ovrtx/ovstage, NVIDIA's USD
 validator, the blueprint's own stage contract, Warp for computation, nvImageCodec for PNG/JPEG,
-PyNvVideoCodec (NVENC) for MP4. The migration is task 10 in `docs/plan.md`. The only sanctioned
+PyNvVideoCodec (NVENC) for MP4. The migration is complete. The only sanctioned
 non-NVIDIA step is the optional GIF fallback (ffmpeg, behind a flag). Python, uv and numpy-as-container
 stay. The README may emphasize a "100% NVIDIA core scene pipeline" when its scope is explicit:
 authoring APIs, computation, validation, RTX rendering and PNG/JPEG/MP4 output. Keep Python, uv,
@@ -248,8 +248,8 @@ libav-based muxer; the ffmpeg executable is needed only for `tools/render_motion
 Warp computes periodic spectral noise, material maps and the heavier mesh operations. numpy remains
 for array exchange, USD packing and diagnostic checks. Run `tools/check_compute.py` for numerical
 and codec regressions. `tools/check_presentation.py` checks authored motion and framing. Motion uses
-Warp filtered downsampling with `--supersample 2`; `--res` remains the output size. Optional task
-10e is deferred pending dataset acceptance and download approval.
+Warp filtered downsampling with `--supersample 2`; `--res` remains the output size. SimReady
+materials are an option for later; see `docs/plan.md`.
 
 ### Desktop GPU work
 
