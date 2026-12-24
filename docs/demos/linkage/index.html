@@ -123,7 +123,7 @@ video.addEventListener('pause',()=>playIcon(false));video.addEventListener('play
 play.onclick=()=>{if(video.paused)video.play().catch(()=>{});else video.pause();};
 seek.oninput=()=>{
  const last=telemetry.source_times.length-1,position=Number(seek.value);
- const back=video.currentTime*telemetry.video_fps>=telemetry.reverse_start;
+ const back=video.currentTime*telemetry.video_fps+1e-3>=telemetry.reverse_start;
  timeline(position,back);
  const frame=back?telemetry.reverse_start+last-1-position:telemetry.head_hold-1+position;
  video.currentTime=Math.max(0,Math.min(telemetry.loop_frames.length-1,frame))/telemetry.video_fps;
