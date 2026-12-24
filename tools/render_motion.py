@@ -20,12 +20,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render as stills  # noqa: E402
-from project_paths import SCENES, MOTION_SETTINGS, MOVIES as OUT, frame_directory  # noqa: E402
+from output_files import frame_access, replacement  # noqa: E402
+from project_paths import MOTION_SETTINGS, MOVIES as OUT, SCENE, frame_directory  # noqa: E402
 
-SCENE = SCENES / "present.usda"
 PRODUCT = "Dolly"
-FPS = MOTION_SETTINGS[PRODUCT]["fps"]
-COUNT = MOTION_SETTINGS[PRODUCT]["frames"]
 WARMUP_PASSES = 2
 DEFAULT_RESOLUTION = (1280, 720)
 DEFAULT_SPP = 64
@@ -84,20 +82,6 @@ def check_builtin_quality(frames, count, res, spp, supersample):
         raise ValueError("Partial and lower-quality previews require a separate --out directory")
 
 
-@contextlib.contextmanager
-def frame_access(directory):
-    directory.mkdir(parents=True, exist_ok=True)
-    lock = directory / "_sequence.lock"
-    try:
-        lock.touch(exist_ok=False)
-    except FileExistsError:
-        raise RuntimeError(f"Frame directory is busy: {directory}. If a worker was killed, remove {lock} only after it stops.") from None
-    try:
-        yield
-    finally:
-        lock.unlink()
-
-
 def warmup_frames(start, count, loop):
     if loop:
         # Load the full orbit's visible content, then approach the start in playback order.
@@ -121,19 +105,10 @@ def render(frames, res, spp, out_dir, max_steps, scene=SCENE, product=PRODUCT,
     fps, count = motion_timing(product, fps, count)
     loop = loop_enabled(product, loop, scene)
     canonical = uses_builtin_frames(scene, product, fps, count, loop, out_dir)
-    if canonical:
-        check_builtin_quality(frames, count, res, spp, supersample)
     complete = out_dir / "_complete"
     if canonical:
+        check_builtin_quality(frames, count, res, spp, supersample)
         complete.unlink(missing_ok=True)
-    _render(frames, res, spp, out_dir, max_steps, scene, product, fps, count, supersample,
-            loop, cpu_readback, sample_batch, snapshot_poses)
-    if canonical:
-        complete.write_text(str(count), encoding="ascii")
-
-
-def _render(frames, res, spp, out_dir, max_steps, scene, product, fps, count, supersample,
-            loop, cpu_readback, sample_batch, snapshot_poses):
     from gpu_work import GpuPacer
     GpuPacer()
     from image_io import ImageCodec
@@ -142,8 +117,8 @@ def _render(frames, res, spp, out_dir, max_steps, scene, product, fps, count, su
     import rtx as rt
 
     render_res = tuple(size * supersample for size in res)
-    with stills.override_layer(scene, [product], render_res, spp, ghost=False, qc=False,
-                              out_dir=out_dir, sample_batch=sample_batch) as layer, contextlib.ExitStack() as cleanup:
+    with stills.override_layer(scene, [product], render_res, spp, out_dir=out_dir,
+                               sample_batch=sample_batch) as layer, contextlib.ExitStack() as cleanup:
         product = f"/Render/{product}"
         # Warm-up poses are discarded. Loop guards repeat the first two poses after one full
         # cycle for a photometric seam check, and are deliberately outside the numeric sequence.
@@ -188,15 +163,13 @@ def _render(frames, res, spp, out_dir, max_steps, scene, product, fps, count, su
                     for ordinal, (frame, filename) in enumerate(warm + schedule, start=2):
                         rt.seek(loaded, ordinal, frame / fps)
                         capture(rtx, codec, frame, filename, ordinal)
+    if canonical:
+        complete.write_text(str(count), encoding="ascii")
 
 
 def encode(frames_dir, gif_width, gif_fps, make_gif=False, fps=None, count=None,
            product=PRODUCT, scene=SCENE, loop=None):
-    with frame_access(frames_dir):
-        return _encode(frames_dir, gif_width, gif_fps, make_gif, fps, count, product, scene, loop)
-
-
-def _encode(frames_dir, gif_width, gif_fps, make_gif, fps, count, product, scene, loop):
+    """Encode a complete sequence; the caller holds frame_access(frames_dir)."""
     fps, count = motion_timing(product, fps, count)
     loop = loop_enabled(product, loop, scene)
     check_encode_timing(scene, product, fps, count)
@@ -211,7 +184,6 @@ def _encode(frames_dir, gif_width, gif_fps, make_gif, fps, count, product, scene
     video_dir = video_directory(frames_dir, product, canonical)
     mp4, gif = video_dir / f"{product.lower()}.mp4", video_dir / f"{product.lower()}.gif"
     video_dir.mkdir(parents=True, exist_ok=True)
-    src = str(frames_dir / "%04d.png")
 
     paths = [frames_dir / f"{i:04d}.png" for i in range(count)]
     missing = [str(p) for p in paths if not p.is_file()]
@@ -228,11 +200,9 @@ def _encode(frames_dir, gif_width, gif_fps, make_gif, fps, count, product, scene
     # small enough to embed in a README.
     graph = (f"trim=end_frame={count},fps={gif_fps},scale={gif_width}:-1:flags=lanczos,split[a][b];"
              "[a]palettegen=max_colors=64:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle")
-    with tempfile.TemporaryDirectory(dir=video_dir) as staging:
-        temporary = Path(staging) / gif.name
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i", src,
-                        "-filter_complex", graph, "-loop", "0", str(temporary)], check=True)
-        temporary.replace(gif)
+    with replacement(gif) as temporary:
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i",
+                        str(frames_dir / "%04d.png"), "-filter_complex", graph, "-loop", "0", str(temporary)], check=True)
     print(gif)
 
 
@@ -246,7 +216,7 @@ def parse_args(argv=None):
     ap.add_argument("--loop", action="store_true", default=None,
                     help="periodic generic sequence; Orbit360 enables this automatically")
     ap.add_argument("--frames", default="all", help="'all' or a comma list of frame numbers")
-    ap.add_argument("--res", type=stills.resolution, default="x".join(map(str, DEFAULT_RESOLUTION)))
+    ap.add_argument("--res", type=stills.resolution, default=DEFAULT_RESOLUTION)
     ap.add_argument("--spp", type=int, default=DEFAULT_SPP)
     ap.add_argument("--supersample", type=int, choices=(1, 2), default=DEFAULT_SUPERSAMPLE,
                     help="render scale before Warp filtered downsampling; --res is the output size")
@@ -319,11 +289,11 @@ def main():
     # One lock covers render and encode so no other worker changes frames in between.
     with frame_access(out):
         if not a.no_render:
-            render(a.frames, a.res, a.spp, out, a.max_steps or 4 * max(a.spp, 64) + 64,
+            render(a.frames, a.res, a.spp, out, stills.step_cap(a.max_steps, a.spp),
                    scene, a.product, a.fps, a.count, a.supersample, a.loop, a.cpu_readback, a.sample_batch,
                    a.snapshot_poses)
         if a.encode:
-            _encode(out, a.gif_width, a.gif_fps, a.gif, a.fps, a.count, a.product, scene, a.loop)
+            encode(out, a.gif_width, a.gif_fps, a.gif, a.fps, a.count, a.product, scene, a.loop)
 
 
 if __name__ == "__main__":

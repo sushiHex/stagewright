@@ -1,4 +1,4 @@
-nav{display:flex;justify-content:space-between;gap:16px;margin:0 0 18px;font:13px/1.5 Consolas,monospace}nav a{color:#8dc7e5}noscript{display:block;margin:12px 0;color:#d3dce1}
+nav{display:flex;justify-content:space-between;gap:16px;margin:0 0 18px;font:13px/1.5 Consolas,monospace}noscript{display:block;margin:12px 0;color:#d3dce1}
 :root{color-scheme:dark}*{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:#10191e;color:#d3dce1;font:14px/1.6 Consolas,monospace}
 main{max-width:1600px;margin:24px auto;padding:0 24px}figure{margin:0}

@@ -2,11 +2,11 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stagewright / linkage test</title>
 <style>
-nav{display:flex;justify-content:space-between;gap:16px;margin:0 0 18px;font:13px/1.5 Consolas,monospace}nav a{color:#8dc7e5}noscript{display:block;margin:12px 0;color:#d3dce1}
-body{color:#d3dce1}p{margin:14px 0}a{color:#8dc7e5}
+nav{display:flex;justify-content:space-between;gap:16px;margin:0 0 18px;font:13px/1.5 Consolas,monospace}noscript{display:block;margin:12px 0;color:#d3dce1}
+p{margin:14px 0}a{color:#8dc7e5}
 :root { color-scheme:dark; --ink:#14232d; --dim:#31434f; --orange:#9d3e0b; --blue:#105686; }
 * { box-sizing:border-box; }
-body { margin:0; background:#10161b; font:14px/1.45 Consolas,'Cascadia Mono','SFMono-Regular',monospace; }
+body { margin:0; color:#d3dce1; background:#10161b; font:14px/1.45 Consolas,'Cascadia Mono','SFMono-Regular',monospace; }
 .shell { max-width:1360px; margin:32px auto; padding:0 24px; }
 .screen { position:relative; overflow:hidden; background:#b0b0b0; }
 video { display:block; width:100%; aspect-ratio:16/9; object-fit:contain; }
@@ -35,7 +35,6 @@ video { display:block; width:100%; aspect-ratio:16/9; object-fit:contain; }
 .metric.lift strong { color:var(--ink); }
 .metric em { flex:0 0 3ch; text-align:left; font-size:13px; font-style:normal; color:var(--dim); }
 .checks { position:absolute; left:28px; bottom:70px; font-size:12px; color:var(--dim); }
-.checks[hidden] { display:none; }
 .checks b { color:var(--blue); font-weight:600; }
 .transport { position:absolute; bottom:24px; left:28px; right:28px; display:flex; align-items:center; gap:20px; pointer-events:auto; }
 .transport button { border:0; background:none; color:var(--ink); min-height:32px; min-width:64px; padding:0; font:12px Consolas,monospace; text-align:left; cursor:pointer; }
@@ -92,7 +91,6 @@ html.embedded main{margin:0;padding:0;max-width:none}html.embedded main> :not(fi
 const video=document.getElementById('video'),seek=document.getElementById('seek'),play=document.getElementById('play'),loop=document.getElementById('loop');
 const field=id=>document.getElementById(id),sign=(n,d)=>`${n>=0?'+':''}${n.toFixed(d)}`;
 seek.max=telemetry.source_times.length-1;
-seek.min=0;
 if(!telemetry.verified||!telemetry.devices.includes('cuda:0'))field('checks').hidden=true;
 function timeline(position,back){
  seek.value=position;

@@ -1,6 +1,5 @@
 """Check authored camera motion, body framing, clearances and periodic loop closure."""
 import argparse
-import itertools
 import math
 from pathlib import Path
 
@@ -8,8 +7,7 @@ import numpy as np
 from pxr import Gf, Usd, UsdGeom, UsdRender
 
 import build_present
-import render_motion
-from project_paths import SCENES, MOTION_SETTINGS
+from project_paths import SCENE
 
 
 def require(condition, message):
@@ -20,8 +18,7 @@ def require(condition, message):
 def bound_corners(cache, prim):
     bounds = cache.ComputeWorldBound(prim).ComputeAlignedRange()
     require(not bounds.IsEmpty(), f"Empty framing bounds: {prim.GetPath()}")
-    low, high = bounds.GetMin(), bounds.GetMax()
-    return [Gf.Vec3d(*point) for point in itertools.product(*zip(low, high))]
+    return [bounds.GetCorner(i) for i in range(8)]
 
 
 def project(points, projection):
@@ -63,9 +60,6 @@ def check_orbit(positions, matrices, targets, config):
 def check_motion(stage, name, config, pose_at):
     count, fps = config["frames"], config["fps"]
     require(count >= 2 and fps > 0, f"{name} needs at least two frames and a positive frame rate")
-    settings = MOTION_SETTINGS[name]
-    require((count, fps, config["loop"]) == (settings["frames"], settings["fps"], settings["loop"]),
-            f"{name} builder and renderer cadence differ")
     camera = UsdGeom.Camera(stage.GetPrimAtPath(f"/World/Cameras/{name}"))
     body = stage.GetPrimAtPath("/World/Props/AhmedBody")
     require(bool(camera) and bool(body), f"Presentation {name} camera or Ahmed body is missing")
@@ -154,17 +148,12 @@ def check_motion(stage, name, config, pose_at):
 
 def check(path):
     stage = Usd.Stage.Open(str(path))
-    require(stage is not None, f"Could not open {path}")
-    motions = (("Dolly", build_present.DOLLY, build_present.dolly_pose),
-               ("Orbit360", build_present.ORBIT, build_present.orbit_pose))
-    require(render_motion.COUNT == build_present.DOLLY["frames"]
-            and render_motion.FPS == build_present.DOLLY["fps"], "Default renderer cadence differs from Dolly")
     end_time = max((c["frames"] - 1 + int(c["loop"])) * stage.GetTimeCodesPerSecond() / c["fps"]
-                   for _, c, _ in motions)
+                   for _, c, _ in build_present.MOTIONS)
     require(math.isclose(stage.GetStartTimeCode(), 0, abs_tol=1e-9)
             and math.isclose(stage.GetEndTimeCode(), end_time, abs_tol=1e-9),
             "Stage start/end time does not contain the exact authored motion ranges")
-    for name, config, pose_at in motions:
+    for name, config, pose_at in build_present.MOTIONS:
         check_motion(stage, name, config, pose_at)
         build_present.check_dolly(stage, name, config)
     build_present.check_stilts(stage)
@@ -173,7 +162,7 @@ def check(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scene", type=Path, default=SCENES / "present.usda")
+    parser.add_argument("--scene", type=Path, default=SCENE)
     args = parser.parse_args()
     try:
         check(args.scene.resolve())

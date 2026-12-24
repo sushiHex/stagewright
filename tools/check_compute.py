@@ -1,16 +1,15 @@
 """Numerical and codec regression checks. Writes fixtures only under build/checks."""
-import ctypes
 from pathlib import Path
 
 import numpy as np
-import PyNvVideoCodec as nvc
 import warp as wp
 
 import meshlib as mesh
 import texture_compute as tex
 from image_io import read_rgb, write_rgb
 from image_compute import RGBDownsampler, downsample_rgb
-from video_io import encode_mp4
+from project_paths import SCENE
+from video_io import decode_rgb, encode_mp4
 
 OUT = Path(__file__).resolve().parent.parent / "build" / "checks"
 
@@ -39,11 +38,10 @@ def check_mesh():
     np.testing.assert_allclose(mesh.creased_normals(points, faces, 35), [[0., 0., 1.]] * 4)
     np.testing.assert_allclose(mesh.box_uv(points, faces, (2., 4.)),
                                [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]])
-    # A bent path checks tangent interpolation, margins and nonuniform segment lengths.
+    # A bent path checks interpolation, margins and nonuniform segment lengths.
     path = [[0., 0., 0.], [0., 3., 0.], [4., 3., 0.]]
-    p, t = mesh.resample(path, 2., .5)
-    np.testing.assert_allclose(p, [[0., 1.25, 0.], [0., 2.75, 0.], [1.25, 3., 0.], [2.75, 3., 0.]])
-    np.testing.assert_allclose(t, [[0., 1., 0.], [0., 1., 0.], [1., 0., 0.], [1., 0., 0.]])
+    np.testing.assert_allclose(mesh.resample(path, 2., .5),
+                               [[0., 1.25, 0.], [0., 2.75, 0.], [1.25, 3., 0.], [2.75, 3., 0.]])
     p, f = mesh.disc(2., 3., 5., 1., 4., 32)
     np.testing.assert_allclose(p[0], [6., 3., 5.])
     np.testing.assert_allclose(p[32], [6., 3., 1.])
@@ -149,18 +147,10 @@ def check_codecs():
         np.testing.assert_allclose(read_rgb(OUT / f"color_{i}.jpg").mean((0, 1)), color, atol=3)
         paths.append(path)
     output = encode_mp4(paths * 12, OUT / "colors.mp4", 24)
-    # Readback below uses a CPU pointer. Request host frames explicitly.
-    decoder = nvc.CreateSimpleDecoder(encSource=str(output), useDeviceMemory=False, outputColorType=nvc.OutputColorType.RGB)
-    metadata = decoder.get_stream_metadata()
-    assert metadata.num_frames == 24 and metadata.average_fps == 24
-    frames = decoder.get_batch_frames_by_index([0, 1, 22, 23])
-    assert len(frames) == 4
-    for frame, expected in zip(frames, colors * 2):
-        memory = (ctypes.c_uint8 * frame.framesize()).from_address(frame.GetPtrToPlane(0))
-        pixels = np.ndarray(frame.shape, dtype=np.uint8, buffer=memory, strides=frame.strides)
+    for pixels, expected in zip(decode_rgb(output, [0, 1, 22, 23], 24, 24), colors * 2):
         np.testing.assert_allclose(pixels.mean((0, 1)), expected, atol=3)
     np.testing.assert_raises(FileNotFoundError, encode_mp4, [paths[0], OUT / "missing.png"], OUT / "colors.mp4", 24)
-    assert output.is_file() and not output.with_suffix(".partial.mp4").exists()
+    assert output.is_file()
 
 
 def check_sample_batches():
@@ -173,14 +163,17 @@ def check_sample_batches():
     assert rendering.iteration_samples(0, 4) is None
     for budget, limit in ((-1, 4), (64, 0), (64, -1)):
         np.testing.assert_raises(ValueError, rendering.iteration_samples, budget, limit)
-    options = dict(scene=rendering.DEFAULT_SCENE, products=["Hero", "Main"], res=(320, 180),
-                   ghost=False, qc=False, out_dir=OUT / "sample_settings")
-    text = rendering.write_override(**options, spp=6, sample_batch=4).read_text()
+
+    def override(spp, sample_batch):
+        with rendering.override_layer(SCENE, ["Hero", "Main"], (320, 180), spp, sample_batch=sample_batch,
+                                      out_dir=OUT / "sample_settings") as layer:
+            return layer.read_text()
+
+    text = override(6, 4)
     assert text.count("custom uint omni:rtx:pt:samplesPerPixel = 6") == 2
     assert text.count("custom int omni:rtx:pt:samplesPerIteration = 2") == 2
-    text = rendering.write_override(**options, spp=64, sample_batch=1).read_text()
-    assert text.count("custom int omni:rtx:pt:samplesPerIteration = 1") == 2
-    text = rendering.write_override(**options, spp=0, sample_batch=4).read_text()
+    assert override(64, 1).count("custom int omni:rtx:pt:samplesPerIteration = 1") == 2
+    text = override(0, 4)
     assert "samplesPerPixel" not in text and "samplesPerIteration" not in text
 
 

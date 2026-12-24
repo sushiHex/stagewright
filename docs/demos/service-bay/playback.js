@@ -1,18 +1,22 @@
-function pauseWhenHidden(video){
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)video.pause()});
-}
-
+// Calls display(frame) whenever the shown frame of a 16 fps clip changes.
 function followVideo(video, display){
-  const update=()=>display(video.currentTime);
+  let shown;
+  const show=seconds=>{
+    const next=Math.floor(seconds*16+.00001);
+    if(next===shown)return;
+    shown=next;
+    display(next);
+  };
+  const update=()=>show(video.currentTime);
   video.addEventListener('seeked',update);
   if(video.requestVideoFrameCallback){
     function frame(_,metadata){
-      display(video.paused ? video.currentTime : metadata.mediaTime);
+      show(video.paused ? video.currentTime : metadata.mediaTime);
       video.requestVideoFrameCallback(frame);
     }
     video.requestVideoFrameCallback(frame);
   }else{
     video.addEventListener('timeupdate',update);
   }
-  pauseWhenHidden(video);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)video.pause()});
 }

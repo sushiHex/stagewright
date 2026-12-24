@@ -123,10 +123,10 @@ def chamfered_box(lo, hi, c):
     return pts, faces
 
 
-def u_profile(half_w, height, radius, n_arc=10, z0=0.0):
+def u_profile(half_w, height, radius, n_arc):
     """Open 'U' cross-section in (x, z): up the left side, across the top through two rounded
     corners, down the right side. The floor closes the fourth side (three-quarter open jet)."""
-    return compute.profile(half_w, z0, z0 + height, radius, n_arc, False)
+    return compute.profile(half_w, 0.0, height, radius, n_arc, False)
 
 
 def rounded_rect(half_w, z_lo, z_hi, radius, n_arc=6):
@@ -134,36 +134,34 @@ def rounded_rect(half_w, z_lo, z_hi, radius, n_arc=6):
     return compute.profile(half_w, z_lo, z_hi, radius, n_arc, True)
 
 
-def loft(rings, closed, flip=False):
-    """Skin consecutive rings. rings: list of (k, 3) arrays with equal k."""
-    k = len(rings[0])
-    pts = np.vstack(rings)
-    return pts, compute.loft_faces(len(rings), k, closed, flip)
+def at_station(profile, y):
+    """An (x, z) cross-section as 3D points in the plane at y."""
+    return np.stack([profile[:, 0], np.full(len(profile), y), profile[:, 1]], 1)
+
+
+def loft(rings, closed):
+    """Skin consecutive rings. rings: (k, 3) arrays with equal k."""
+    return np.vstack(rings), compute.loft_faces(len(rings), len(rings[0]), closed)
 
 
 def disc(cx, cy, z_top, z_bot, radius, n=128):
     """Closed cylinder slab (top n-gon, side band, bottom n-gon)."""
     pts = compute.rings((cx, cy, 0.), (0., 0., 1.), [radius, radius],
                         [z_top, z_bot], n, xy=True).reshape(-1, 3)
-    return pts, [list(range(n)), list(range(2 * n - 1, n - 1, -1))] + compute.loft_faces(2, n, True, True)
+    return pts, [list(range(n)), list(range(2 * n - 1, n - 1, -1))] + compute.loft_faces(2, n, True, flip=True)
 
 
 def annulus(cx, cy, z_top, z_bot, r_in, r_out, n=128):
     """Flat ring with inner and outer side bands."""
     pts = compute.rings((cx, cy, 0.), (0., 0., 1.), [r_in, r_in, r_out, r_out],
                         [z_bot, z_top, z_top, z_bot], n, xy=True).reshape(-1, 3)
-    return pts, compute.loft_faces(4, n, True, True)
+    return pts, compute.loft_faces(4, n, True, flip=True)
 
 
 def signed_volume(points, faces):
     """Positive for a closed mesh wound outward."""
-    P = np.asarray(points, float)
-    vol = 0.0
-    for f in faces:
-        p0 = P[f[0]]
-        for i in range(1, len(f) - 1):
-            vol += p0 @ np.cross(P[f[i]], P[f[i + 1]])
-    return vol / 6.0
+    triangles = np.asarray(points, float)[[(f[0], b, c) for f in faces for b, c in zip(f[1:], f[2:])]]
+    return float(np.sum(triangles[:, 0] * np.cross(triangles[:, 1], triangles[:, 2]))) / 6.0
 
 
 def orient_outward(points, faces, probe_face, outward):
@@ -173,55 +171,49 @@ def orient_outward(points, faces, probe_face, outward):
     return faces
 
 
-def tube(rings, closed_path=False):
+def orient_closed(points, faces):
+    """Flip every face of a closed mesh that is wound inward."""
+    return [f[::-1] for f in faces] if signed_volume(points, faces) < 0 else faces
+
+
+def tube(rings):
     """Skin rings (each a closed loop of k points) into a tube wound outward, with end caps
-    facing away from the tube when the path is open."""
-    k = len(rings[0])
-    R = list(rings) + ([rings[0]] if closed_path else [])
-    pts, faces = loft(R, closed=True)
-    if closed_path:
-        m = len(rings)
-        pts = pts[: m * k]
-        faces = [[i % (m * k) for i in f] for f in faces]
+    facing away from it."""
+    pts, faces = loft(rings, closed=True)
+    centres = [np.asarray(r, float).mean(axis=0) for r in (rings[0], rings[1], rings[-2], rings[-1])]
     # Side faces: outward means away from their own ring's centroid.
     f0 = faces[0]
-    ring_c = np.asarray(rings[0], float).mean(axis=0)
-    if newell(pts[f0]) @ (pts[f0].mean(axis=0) - ring_c) < 0:
+    if newell(pts[f0]) @ (pts[f0].mean(axis=0) - centres[0]) < 0:
         faces = [f[::-1] for f in faces]
-    if not closed_path:
-        # Each cap faces away along the path's own direction at that end (not the overall
-        # first-to-last direction, which is perpendicular to both ends of a U-shaped path).
-        n = len(R)
-        cen = [np.asarray(r, float).mean(axis=0) for r in (R[0], R[1], R[-2], R[-1])]
-        first, last = list(range(k)), list(range((n - 1) * k, n * k))
-        if newell(pts[first]) @ (cen[1] - cen[0]) > 0:
-            first.reverse()
-        if newell(pts[last]) @ (cen[3] - cen[2]) < 0:
-            last.reverse()
-        faces = faces + [first, last]
-    return pts, faces
+    # Each cap faces away along the path's own direction at that end (not the overall
+    # first-to-last direction, which is perpendicular to both ends of a U-shaped path).
+    k = len(rings[0])
+    first, last = list(range(k)), list(range(len(pts) - k, len(pts)))
+    if newell(pts[first]) @ (centres[1] - centres[0]) > 0:
+        first.reverse()
+    if newell(pts[last]) @ (centres[3] - centres[2]) < 0:
+        last.reverse()
+    return pts, faces + [first, last]
 
 
-def sweep(path, section, binormal, closed_path=False):
-    """Sweep a closed 2D section along a polyline. A section point (n, b) lands at
+def sweep(path, section, binormal):
+    """Sweep a closed 2D section along an open polyline. A section point (n, b) lands at
     P + n * N + b * B, where B is the fixed binormal and N = T x B. For a u_profile path in an
     XZ plane with B = +Y, N points away from the profile centre, so n is an outward offset and
-    b runs upstream. Returns a closed, outward-wound mesh (capped when the path is open)."""
-    return tube(compute.sweep_rings(path, section, binormal, closed_path), closed_path)
+    b runs upstream. Returns a closed, outward-wound mesh with capped ends."""
+    return tube(compute.sweep_rings(path, section, binormal))
 
 
 def rect_section(n0, n1, b0, b1):
     return np.array([(n0, b0), (n1, b0), (n1, b1), (n0, b1)])
 
 
-def circle_section(r, n=12, n_off=0.0, b_off=0.0):
-    points = compute.rings((n_off, b_off, 0.), (0., 0., 1.), [r], [0.], n, xy=True)
-    return points[0, :, :2]
+def circle_section(r, n):
+    return compute.rings((0., 0., 0.), (0., 0., 1.), [r], [0.], n, xy=True)[0, :, :2]
 
 
-def resample(path, spacing, margin=0.0):
-    """Points every `spacing` along a polyline (arc length), keeping `margin` clear of each end.
-    Returns (points, unit tangents)."""
+def resample(path, spacing, margin):
+    """Points every `spacing` along a polyline (arc length), keeping `margin` clear of each end."""
     return compute.resample(path, spacing, margin)
 
 

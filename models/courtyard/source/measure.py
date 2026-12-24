@@ -10,7 +10,6 @@ The empty space between the yoke arms is never replaced by an aggregate box.
 RESULT_DIR is an engine result (input.usdz and recording/). No native physics or renderer.
 """
 import argparse
-import csv
 import json
 import sys
 from pathlib import Path
@@ -20,7 +19,8 @@ from pxr import Usd, UsdGeom, UsdPhysics
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from file_digest import file_sha256
-from model_measure import body_bounds, corner_array, joint_body_indices, load_recording, rectangle_union, rotations, world_anchors
+from model_measure import (body_bounds, corner_array, joint_body_indices, load_recording, rectangle_union,
+                           rotations, world_anchors, write_rows)
 
 CONDITION = json.loads((Path(__file__).resolve().parent / "parameters.json").read_text())["opening_condition"]
 
@@ -122,14 +122,10 @@ def measure(directory, output):
         "limitations":"Projected bounds can count empty space within individual shapes as blocked. This makes area conservative. Pose and geometric clearance records do not establish structural adequacy, contact safety or actuator sizing. Continuous physical behavior between solver samples is not independently observed.",
     }
     output.mkdir(parents=True,exist_ok=False)
-    with (output/"clearance.csv").open("w",newline="",encoding="utf-8") as f:
-        writer=csv.DictWriter(f,fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
+    write_rows(output/"clearance.csv",rows)
     (output/"summary.json").write_text(json.dumps(summary,indent=2)+"\n",encoding="utf-8")
     (output/"geometry_inventory.json").write_text(json.dumps(labels,indent=2)+"\n",encoding="utf-8")
     print(json.dumps({key:summary[key] for key in ["result_directory","useful_opening_condition_met","final_open_fraction_lower_bound","minimum_open_fraction_in_final_window","first_pass_and_hold_to_end_s","joint_anchor_errors"]},indent=2))
-    return summary
 
 
 if __name__=="__main__":

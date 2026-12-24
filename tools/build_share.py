@@ -8,7 +8,7 @@ import zipfile
 from file_digest import file_sha256
 from output_files import replacement
 
-from project_paths import ROOT, MODEL, PUBLIC_STILLS, MOTION_SETTINGS
+from project_paths import LOOP_RECORD, MODEL, MOTION_SETTINGS, PUBLIC_STILLS, ROOT, SCENE
 
 OUT = ROOT / "build" / "share"
 digest = functools.cache(file_sha256)  # both archives share the review files
@@ -84,14 +84,10 @@ def public_name(path):
     return relative.as_posix()
 
 
-def archive(name, paths, expected):
+def archive(name, paths):
     files = {public_name(path): path for path in paths}
     generated = {"index.html": INDEX.encode(), "share_note.txt": NOTE.encode()}
     hashes = {entry: digest(path) for entry, path in files.items()}
-    for path, checksum in expected.items():
-        entry = path.relative_to(ROOT).as_posix()
-        if entry in hashes and hashes[entry] != checksum:
-            raise RuntimeError(f"Archived content differs from loop verification: {entry}")
     hashes.update((entry, hashlib.sha256(data).hexdigest()) for entry, data in generated.items())
     manifest = "".join(f"{checksum}  {entry}\n" for entry, checksum in sorted(hashes.items())).encode()
     generated["SHA256SUMS.txt"] = manifest
@@ -123,12 +119,10 @@ def archive(name, paths, expected):
 def main():
     # A verification record is generated only after the full canonical loop, guard
     # images and decoded video have passed tools/check_loop.py.
-    record = json.loads((ROOT / "build" / "checks" / "orbit360_verified.json").read_text())
-    movie = MODEL / "media" / "orbit360.mp4"
-    scene = MODEL / "scenes" / "present.usda"
-    expected = {movie: record["video_sha256"], scene: record["scene_sha256"]}
-    if digest(scene) != expected[scene]:
-        raise RuntimeError("Loop verification is stale for the current scene")
+    record = json.loads(LOOP_RECORD.read_text())
+    for path, key in ((SCENE, "scene_sha256"), (MODEL / "media" / "orbit360.mp4", "video_sha256")):
+        if digest(path) != record[key]:
+            raise RuntimeError(f"Loop verification is stale for the current {path.name}")
     if not (ROOT / "LICENSE").read_text().startswith("MIT License\n"):
         raise RuntimeError("Expected the selected MIT licence")
     OUT.mkdir(parents=True, exist_ok=True)
@@ -153,7 +147,7 @@ def main():
                *(HALL / "source" / name for name in ("design.json", "geometry.py", "measure.py")),
                MODEL / "assets" / "test_section.usda", *textures,
                MODEL / "scenes" / "present.usda", MODEL / "scenes" / "present_payload.usda"]
-    for result in (archive("stagewright-review", review, expected), archive("stagewright-source", sources, expected)):
+    for result in (archive("stagewright-review", review), archive("stagewright-source", sources)):
         print(result)
 
 

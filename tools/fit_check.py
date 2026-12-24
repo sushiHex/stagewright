@@ -17,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
+from pxr import Gf, Pcp, Sdf, Usd, UsdGeom, UsdLux, UsdUtils
 
 from project_paths import ROOT, MODEL
 OVERRIDE = MODEL / "scenes" / "blueprint_override.usda"
@@ -108,7 +109,6 @@ def is_lfs_pointer(path):
 
 
 def world_points(prim, xf):
-    from pxr import UsdGeom
     pts = UsdGeom.PointBased(prim).GetPointsAttr().Get()
     if pts is None or len(pts) == 0:
         return None
@@ -118,7 +118,6 @@ def world_points(prim, xf):
 
 
 def renderable(prim):
-    from pxr import UsdGeom
     img = UsdGeom.Imageable(prim)
     return img.ComputeVisibility() != UsdGeom.Tokens.invisible and \
         img.ComputePurpose() in (UsdGeom.Tokens.default_, UsdGeom.Tokens.render)
@@ -184,8 +183,6 @@ def projected_clearance(tris, xr, zr):
 # 1. Override layer and composition
 # -------------------------------------------------------------------------------------------------
 def check_composition():
-    from pxr import Sdf, Usd, UsdGeom, UsdUtils
-
     md.append("## 1. Override layer and composition\n")
     lay = Sdf.Layer.FindOrOpen(str(OVERRIDE))
     meta_ok = (lay.pseudoRoot.GetInfo("upAxis") == "Z" and lay.pseudoRoot.GetInfo("metersPerUnit") == 0.01
@@ -229,7 +226,6 @@ def check_composition():
            f"{len(final)} item(s)")
 
     stage.Load("/World/WindTunnel")
-    from pxr import Pcp
     arcs = [a for a in Usd.PrimCompositionQuery(wt).GetCompositionArcs()
             if a.GetArcType() == Pcp.ArcTypePayload]
     arc_desc = [(Path(a.GetTargetNode().layerStack.identifier.rootLayer.realPath).name, str(a.GetTargetNode().path))
@@ -269,8 +265,6 @@ def classify(path_text):
 
 
 def classify_problems(stage, diags, errs):
-    from pxr import Sdf
-
     md.append("\n### Composition errors and missing assets (stage fully loaded)\n")
     if not errs and not diags:
         md.append("- No composition errors and no diagnostics.")
@@ -331,7 +325,6 @@ def classify_problems(stage, diags, errs):
 # 2. CFD domain recomputed from source
 # -------------------------------------------------------------------------------------------------
 def rot_xyz(deg):
-    from pxr import Gf
     x, y, z = deg
     # USD rotateXYZ: rotate about X first, then Y, then Z (row-vector convention: Rx * Ry * Rz).
     return (Gf.Matrix4d().SetRotate(Gf.Rotation(Gf.Vec3d(1, 0, 0), x))
@@ -340,8 +333,6 @@ def rot_xyz(deg):
 
 
 def check_domain(stage):
-    from pxr import Gf, Sdf, UsdGeom
-
     md.append("\n## 2. CFD domain, recomputed from the blueprint source\n")
     base = STAGES / "Base.usda"
     bl = Sdf.Layer.FindOrOpen(str(base))
@@ -375,8 +366,8 @@ def check_domain(stage):
         o, sp = np.array(a["origin"], float), np.array(a["spacing"], float)
         lo = o + np.array(a["minExtent"], float) * sp
         hi = o + np.array(a["maxExtent"], float) * sp
-        corners = [Gf.Vec3d(*(lo[i] if (k >> i) & 1 == 0 else hi[i] for i in range(3))) for k in range(8)]
-        w = np.array([m_src.Transform(c) for c in corners])
+        local = Gf.Range3d(Gf.Vec3d(*lo), Gf.Vec3d(*hi))
+        w = np.array([m_src.Transform(local.GetCorner(k)) for k in range(8)])
         boxes[var] = (w.min(0), w.max(0))
         md.append(f"| {var} | {tuple(a['origin'])} | {tuple(round(x, 4) for x in a['spacing'])} | "
                   f"{tuple(a['minExtent'])} | {tuple(a['maxExtent'])} | {fmt(lo, 3)}..{fmt(hi, 3)} | "
@@ -413,7 +404,6 @@ def check_domain(stage):
 # 3. Environment bounds and containment
 # -------------------------------------------------------------------------------------------------
 def env_parts(stage):
-    from pxr import Usd, UsdGeom
     xf = UsdGeom.XformCache()
     cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_, UsdGeom.Tokens.render],
                               useExtentsHint=False)
@@ -432,7 +422,6 @@ def env_parts(stage):
 
 def part_tris(part):
     """World-space triangles of an environment part, triangulated once per run."""
-    from pxr import UsdGeom
     if "tris" not in part:
         part["tris"] = mesh_tris(part["prim"], UsdGeom.XformCache())
     return part["tris"]
@@ -507,6 +496,7 @@ def check_environment(stage, dom_lo, dom_hi):
         if v is None or v["pts"] is None:
             md.append(f"| {name} | not found | | | |")
             missing.append(name)
+            jet_ok = False
             continue
         clearance = projected_clearance(part_tris(v), (dom_lo[0], dom_hi[0]), (dom_lo[2], dom_hi[2]))
         contained = (v["lo"][0] < dom_lo[0] and v["hi"][0] > dom_hi[0]
@@ -520,11 +510,9 @@ def check_environment(stage, dom_lo, dom_hi):
               "part's width and height. The domain's ground offset below the open profiles is allowed. Both parts "
               "must be found for this check to pass.")
     record("Domain sits inside the jet (nozzle exit and collector openings, with clearance)",
-           "FAIL" if missing else ("PASS" if jet_ok else "FAIL"),
-           f"not found: {', '.join(missing)}" if missing else "")
+           "PASS" if jet_ok else "FAIL", f"not found: {', '.join(missing)}" if missing else "")
 
     # Lights: the replacement must bring its own; the blueprint stage layers carry none.
-    from pxr import UsdLux
     lights = [p for p in stage.Traverse() if p.HasAPI(UsdLux.LightAPI)]
     ours = [p for p in lights if str(p.GetPath()).startswith("/World/WindTunnel/")]
     other = [str(p.GetPath()) for p in lights if p not in ours]
@@ -535,7 +523,6 @@ def check_environment(stage, dom_lo, dom_hi):
            "PASS" if ours and not other else "FAIL", f"{len(ours)} ours, {len(other)} other")
 
     # The blueprint controller discovers prims by applied schema; the environment must not carry any of its schemas.
-    from pxr import Usd
     bp_schemas = sorted({f"{p.GetPath()}: {s}" for p in Usd.PrimRange(stage.GetPrimAtPath("/World/WindTunnel"))
                          for s in p.GetAppliedSchemas() if s.startswith(("Rtwt", "Cae", "OmniSci"))})
     md.append(f"- Blueprint schemas (`Rtwt*`, `Cae*`, `OmniSci*`) applied under `/World/WindTunnel`: "
@@ -549,8 +536,6 @@ def check_environment(stage, dom_lo, dom_hi):
 # 4. Car
 # -------------------------------------------------------------------------------------------------
 def check_car(stage, parts, dom_lo, dom_hi):
-    from pxr import Sdf, Usd, UsdGeom
-
     md.append("\n## 4. Hero car against the floor, turntable, belt and domain\n")
     base = STAGES / "Base.usda"
     bl = Sdf.Layer.FindOrOpen(str(base))
@@ -594,11 +579,10 @@ def check_car(stage, parts, dom_lo, dom_hi):
     stale.sort(reverse=True)
     md.append(f"- Car world bound from its {len(P):,} visible points: **{fmt(lo)}..{fmt(hi)}**, so "
               f"{hi[1] - lo[1]:.1f} long (Y), {hi[0] - lo[0]:.1f} wide (X), {hi[2] - lo[2]:.1f} tall (Z).")
-    md.append(f"- BBoxCache on the same prim gives {fmt(bb.GetMin())}..{fmt(bb.GetMax())}. It reads the authored "
-              f"`extent` of each mesh, and {len(stale)} car meshes carry extents that disagree with their points by "
-              f"more than 1 cm (worst {stale[0][0]:.1f} cm on `{stale[0][1]}`)." if stale else
-              f"- BBoxCache on the same prim gives {fmt(bb.GetMin())}..{fmt(bb.GetMax())}.")
+    md.append(f"- BBoxCache on the same prim gives {fmt(bb.GetMin())}..{fmt(bb.GetMax())}.")
     if stale:
+        md[-1] += (f" It reads the authored `extent` of each mesh, and {len(stale)} car meshes carry extents that "
+                   f"disagree with their points by more than 1 cm (worst {stale[0][0]:.1f} cm on `{stale[0][1]}`).")
         md.append("  The car bounds in this report are therefore taken from the points, not from BBoxCache. "
                   "Anything else that frames or culls on the car's extents inherits the stale values.")
 
@@ -697,14 +681,11 @@ def check_car(stage, parts, dom_lo, dom_hi):
         for k, W in wheels.items():
             cp = W[W[:, 2] <= W[:, 2].min() + 2.0][:, :2]
             plo, phi = cp.min(0), cp.max(0)
-            best = None
-            for ulo, uhi in units:
-                margin = float(min((plo - ulo[:2]).min(), (uhi[:2] - phi).min()))
-                if best is None or margin > best[0]:
-                    best = (margin, ulo, uhi)
-            all_on &= best is not None and best[0] >= 0
+            fits = [(float(min((plo - ulo[:2]).min(), (uhi[:2] - phi).min())), ulo, uhi) for ulo, uhi in units]
+            margin, ulo, uhi = max(fits, key=lambda fit: fit[0])
+            all_on &= margin >= 0
             md.append(f"| `{k}` | {plo[0]:.1f}..{phi[0]:.1f}, {plo[1]:.1f}..{phi[1]:.1f} | "
-                      f"{best[1][0]:.1f}..{best[2][0]:.1f}, {best[1][1]:.1f}..{best[2][1]:.1f} | {best[0]:.1f} |")
+                      f"{ulo[0]:.1f}..{uhi[0]:.1f}, {ulo[1]:.1f}..{uhi[1]:.1f} | {margin:.1f} |")
         md.append(f"\n- Wheel-drive belts: {len(units)} units, top Z {wbelt['hi'][2]:.2f}. Each tyre's contact patch is "
                   "taken as its points within 2 cm of its lowest point. The units are fixed at this car's track and "
                   "wheelbase; a real five-belt rolling road moves them to suit each car.")
@@ -719,7 +700,6 @@ def check_car(stage, parts, dom_lo, dom_hi):
 # -------------------------------------------------------------------------------------------------
 def mesh_tris(prim, xf):
     """World-space triangles of a mesh (polygons fan-triangulated), shape (N, 3, 3)."""
-    from pxr import UsdGeom
     mesh = UsdGeom.Mesh(prim)
     P = world_points(prim, xf)
     counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get(), int)
@@ -808,7 +788,6 @@ def classify_point(tris, p):
 
 
 def camera_times(prim):
-    from pxr import UsdGeom
     times = set()
     for name in UsdGeom.Camera.GetSchemaAttributeNames(False):
         times.update(prim.GetAttribute(name).GetTimeSamples())
@@ -816,8 +795,7 @@ def camera_times(prim):
     while p and not p.IsPseudoRoot():
         x = UsdGeom.Xformable(p)
         if x:
-            for op in x.GetOrderedXformOps():
-                times.update(op.GetAttr().GetTimeSamples())
+            times.update(x.GetTimeSamples())
             if x.GetResetXformStack():
                 break
         p = p.GetParent()
@@ -825,8 +803,6 @@ def camera_times(prim):
 
 
 def check_cameras(stage, parts, car):
-    from pxr import Gf, Sdf, Usd, UsdGeom
-
     md.append("\n## 5. Blueprint cameras\n")
     camf = STAGES / "layers" / "Cameras.usda"
     cl = Sdf.Layer.FindOrOpen(str(camf))
@@ -849,13 +825,13 @@ def check_cameras(stage, parts, car):
 
     names = {"Nozzle": "nozzle", "Collector": "collector", "Turntable": "turntable", "RollingRoadBelt": "belt",
              "Honeycomb": "honeycomb", "Ceiling": "ceiling", "WallLeft": "left wall", "WallRight": "right wall",
-             "WallUpstream": "upstream wall", "WallDownstream": "downstream wall", "LightPanels": "light panels"}
-    tagged = {lab: by_name(parts, n) for n, lab in names.items() if by_name(parts, n) is not None}
+             "WallUpstream": "upstream wall", "WallDownstream": "downstream wall"}
+    tagged = {lab: v for n, lab in names.items() if (v := by_name(parts, n)) is not None}
     part_paths = list(parts)
     part_lo = np.array([v["lo"] for v in parts.values()])
     part_hi = np.array([v["hi"] for v in parts.values()])
     env_lo, env_hi = part_lo.min(0), part_hi.max(0)
-    has_hall = any("/Hall/" in p and "LightPanels" not in p for p in parts)
+    has_hall = any("/Hall/" in p for p in parts)
     car_c = Gf.Vec3d(*((car["lo"] + car["hi"]) / 2)) if car else Gf.Vec3d(0, 250, 70)
 
     md.append("\n| Camera | samples (time range) | position range (cm) | in an environment gprim AABB "

@@ -28,6 +28,14 @@ def publish(scene, ordinal):
     scene.advance_write_floor(ordinal, ovstage.Scope.ALL).wait()
 
 
+def populate(scene, usd_file, seconds=0.0):
+    """Load `usd_file` into a fresh ovstage scene at `seconds`, as ordinal 1."""
+    import ovstage
+
+    ovstage.population.open_usd(scene, str(usd_file), ordinal=1, time=seconds)
+    publish(scene, 1)
+
+
 def seek(scene, ordinal, seconds):
     """Advance USD time and propagate sampled properties at `seconds`, as ordinal `ordinal`."""
     import ovstage
@@ -46,8 +54,7 @@ def loaded_scene(rtx, label, usd_file):
     try:
         rtx.attach_ovstage(scene)
         try:
-            ovstage.population.open_usd(scene, str(usd_file), ordinal=1, time=0.0)
-            publish(scene, 1)
+            populate(scene, usd_file)
             yield scene
         finally:
             rtx.detach_ovstage()
@@ -55,12 +62,12 @@ def loaded_scene(rtx, label, usd_file):
         scene.destroy()
 
 
-def frame_of(step_result, product, index=-1):
-    """One frame a step produced for `product` (the newest by default), or None."""
+def frame_of(step_result, product):
+    """The newest frame a step produced for `product`, or None."""
     if product not in step_result:
         return None
     produced = list(step_result[product].frames)
-    return produced[index] if produced else None
+    return produced[-1] if produced else None
 
 
 def pixels(frame, render_var):
@@ -78,9 +85,8 @@ def pixels(frame, render_var):
     return host
 
 
-def converge(rtx, products, ordinal, delta_time, max_steps, var="Color", *,
-             capture=True, read_pixels=None):
-    """Step products to convergence and read their final render vars.
+def converge(rtx, products, ordinal, delta_time, max_steps, *, capture=True, read_pixels=None):
+    """Step products to convergence and read their final Color render vars.
 
     Return (images, status), keyed by product. Status holds the last (progression,
     converged) pair; products that never produce a frame have no image entry.
@@ -105,7 +111,7 @@ def converge(rtx, products, ordinal, delta_time, max_steps, var="Color", *,
                     continue
                 if capture and not fr.converged:
                     raise RuntimeError(f"{product}: did not converge within {max_steps} steps")
-                images[product] = reader(fr, f"{product}/{var}") if capture else None
+                images[product] = reader(fr, f"{product}/Color") if capture else None
                 waiting.discard(product)
             del result
         if not waiting:

@@ -11,7 +11,7 @@ from pathlib import Path
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from render_product import color_product
+from render_product import color_product, preview_material
 
 
 def make(destination, driven=True):
@@ -37,18 +37,9 @@ def make(destination, driven=True):
                               ("minPositionIterationCount", Sdf.ValueTypeNames.UInt, 32)):
         scene.GetPrim().CreateAttribute(f"physxScene:{name}", kind).Set(value)
 
-    def material(name, color):
-        mat = UsdShade.Material.Define(stage, f"/World/Looks/{name}")
-        shader = UsdShade.Shader.Define(stage, f"{mat.GetPath()}/Surface")
-        shader.CreateIdAttr("UsdPreviewSurface")
-        shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*color))
-        shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.35)
-        mat.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
-        return mat
-
-    steel = material("Steel", (0.22, 0.28, 0.34))
-    orange = material("Drive", (0.9, 0.22, 0.03))
-    blue = material("Follower", (0.05, 0.35, 0.65))
+    steel = preview_material(stage, "Steel", (0.22, 0.28, 0.34), 0.35)
+    orange = preview_material(stage, "Drive", (0.9, 0.22, 0.03), 0.35)
+    blue = preview_material(stage, "Follower", (0.05, 0.35, 0.65), 0.35)
 
     def box(path, dimensions, position, mat):
         shape = UsdGeom.Cube.Define(stage, path)

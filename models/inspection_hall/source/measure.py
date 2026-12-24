@@ -1,6 +1,5 @@
 """Assess frozen USD geometry against actual solver poses; no native physics or renderer."""
 import argparse
-import csv
 import json
 import sys
 from pathlib import Path
@@ -11,7 +10,8 @@ from pxr import Gf, Usd, UsdGeom, UsdPhysics
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from file_digest import file_sha256
 from usd_output import asset_identifier
-from model_measure import body_bounds, corner_array, joint_body_indices, load_recording, rectangle_union, rotations, world_anchors
+from model_measure import (body_bounds, corner_array, joint_body_indices, load_recording, rectangle_union,
+                           rotations, world_anchors, write_rows)
 
 DECK = "/World/Mechanism/FrontLeafDeck"
 ROOF = "/World/Mechanism/RoofInput"
@@ -94,21 +94,24 @@ def assess(result, out, design, control=False):
     rots = rotations(poses[..., 3:])
     positions = poses[..., :3]
     di, ri = paths.index(DECK), paths.index(ROOF)
-    data, names, members = geometry(stage, paths)
+    world, names, members = geometry(stage, paths)
     floor = names == DECK+"/FloorSlab"
-    patch = np.array([[x, p["deck_walking_face_local_y_m"], z]
-                      for x in c["deck_local_x_m"] for z in c["deck_local_z_m"]])
-    patch_world = np.einsum("tij,kj->tki", rots[:, di], patch)+positions[:, di, None]
+
+    def deck_points(local):
+        """Deck-local points in the world at every sample."""
+        return np.einsum("tij,kj->tki", rots[:, di], local)+positions[:, di, None]
+
+    patch_world = deck_points(np.array([[x, p["deck_walking_face_local_y_m"], z]
+                                        for x in c["deck_local_x_m"] for z in c["deck_local_z_m"]]))
     normal = np.einsum("tij,j->ti", rots[:, di], [0, -1, 0])
     tilt = np.degrees(np.arccos(np.clip(normal[:, 2], -1, 1)))
-    hold = seconds >= c["hold_start_s"]-1e-9
-    hold_start = np.flatnonzero(hold)[0]
+    hold_start = np.flatnonzero(seconds >= c["hold_start_s"]-1e-9)[0]
     hold_travel = np.linalg.norm(patch_world-patch_world[hold_start], axis=-1).max(axis=1)
     errors, axis_errors = joint_errors(stage, paths, positions, rots)
     max_error = np.max(np.stack(list(errors.values())), axis=0)
     # Access endpoints are evaluated on the recorded moving face, at the hinge-side edge.
     access = np.array([[x, p["deck_walking_face_local_y_m"], 0] for x in c["access_x_m"]])
-    access_world = np.einsum("tij,kj->tki", rots[:, di], access)+positions[:, di, None]
+    access_world = deck_points(access)
     gap = np.max(np.abs(access_world[:, :, 1]-c["landing_front_y_m"]), axis=1)
     step = np.max(np.abs(access_world[:, :, 2]-c["deck_height_m"]), axis=1)
     lateral = np.max(np.abs(access_world[:, :, 0]-access[:, 0]), axis=1)
@@ -117,28 +120,28 @@ def assess(result, out, design, control=False):
     view_projection = np.array(fr.ComputeViewMatrix()*fr.ComputeProjectionMatrix())
 
     # Static geometry stays in world space. Each sample overwrites only moving bodies.
-    world = data.copy()
     bodies = []
     for index in range(len(paths)):
         indices = np.flatnonzero(members == index)
-        bodies.append((indices, np.ascontiguousarray(data[:, indices])))
+        bodies.append((indices, np.ascontiguousarray(world[:, indices])))
     lo, hi = world.min(axis=0), world.max(axis=0)
     moving_mask = members >= 0
+    # Lower and upper corners of each measured opening.
+    portal_region = np.transpose([c["portal_x_m"], c["portal_z_m"]])
+    court_region = np.transpose([c["court_x_m"], c["court_y_m"]])
+    deck_region = np.transpose([c["deck_local_x_m"], c["deck_local_z_m"]])
 
     def spatial(pos, rotation):
         for index, (indices, local) in enumerate(bodies):
             moved = local @ rotation[index].T + pos[index]
             world[:, indices] = moved
             lo[indices], hi[indices] = moved.min(axis=0), moved.max(axis=0)
-        portal = clearance(lo, hi, [c["portal_x_m"][0], c["portal_z_m"][0]],
-                           [c["portal_x_m"][1], c["portal_z_m"][1]], 1, c["portal_y_slab_m"], [0, 2])
-        court = clearance(lo, hi, [c["court_x_m"][0], c["court_y_m"][0]],
-                          [c["court_x_m"][1], c["court_y_m"][1]], 2, c["court_z_m"], [0, 1])
+        portal = clearance(lo, hi, *portal_region, 1, c["portal_y_slab_m"], [0, 2])
+        court = clearance(lo, hi, *court_region, 2, c["court_z_m"], [0, 1])
         deck_local = (world-pos[di]) @ rotation[di]
         dlo, dhi = deck_local.min(axis=0), deck_local.max(axis=0)
         slab = [p["deck_walking_face_local_y_m"]-c["deck_headroom_m"], p["deck_walking_face_local_y_m"]-.03]
-        deck_clear = clearance(dlo, dhi, [c["deck_local_x_m"][0], c["deck_local_z_m"][0]],
-                               [c["deck_local_x_m"][1], c["deck_local_z_m"][1]], 1, slab, [0, 2], floor)
+        deck_clear = clearance(dlo, dhi, *deck_region, 1, slab, [0, 2], floor)
         throat = clearance(dlo, dhi, [10.35, -.35], [12.05, .4], 1, slab, [0, 2], floor)
         moving = world[:, moving_mask].reshape(-1, 3)
         clip = np.c_[moving, np.ones(len(moving))] @ view_projection
@@ -166,7 +169,7 @@ def assess(result, out, design, control=False):
                    access_lateral_drift_m=float(lateral[i]), max_joint_anchor_error_m=float(max_error[i]),
                    deck_corner_travel_from_hold_start_m=float(hold_travel[i]))
         rows.append(row)
-    final = [r for r, keep in zip(rows, hold) if keep]
+    final = rows[hold_start:]
     def minimum(name): return float(min(r[name] for r in final))
     def maximum(name): return float(max(r[name] for r in final))
     checks = {
@@ -188,8 +191,7 @@ def assess(result, out, design, control=False):
     obstruct = (hi[:, 2] > c["court_z_m"][0]) & (lo[:, 2] < c["court_z_m"][1])
     obstructions = []
     for n, a, b in zip(names[obstruct], lo[obstruct], hi[obstruct]):
-        area = rectangle_area(a[None, :2], b[None, :2], [c["court_x_m"][0], c["court_y_m"][0]],
-                              [c["court_x_m"][1], c["court_y_m"][1]])
+        area = rectangle_area(a[None, :2], b[None, :2], *court_region)
         if area > .01:
             obstructions.append(dict(path=str(n), projected_area_m2=area, world_min=a.tolist(), world_max=b.tolist()))
     # The trace of a relative rotation gives travel from the authored pose.
@@ -228,10 +230,7 @@ def assess(result, out, design, control=False):
     }
     out.mkdir(parents=True, exist_ok=False)
     (out / "assessment.json").write_text(json.dumps(report, indent=2)+"\n")
-    with (out / "per_sample.csv").open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
+    write_rows(out / "per_sample.csv", rows)
     # Actual recorded poses presented as inspectable static USD stages, explicitly labelled.
     for index, slug in ((0, "first_recorded"), (int(np.argmin(abs(seconds - 10))), "ten_seconds"), (-1, "last_recorded")):
         snap = Usd.Stage.CreateNew(str(out / (slug+".usda")))

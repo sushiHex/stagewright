@@ -1,6 +1,9 @@
-"""Encode packed RGB frames with NVENC and mux MP4 through PyNvVideoCodec."""
+"""Encode packed RGB frames with NVENC and mux MP4 through PyNvVideoCodec; read frames back for checks."""
+import ctypes
 from pathlib import Path
 from tempfile import TemporaryFile
+
+import numpy as np
 
 from gpu_work import GpuPacer
 from output_files import replacement
@@ -105,3 +108,23 @@ def _encode_mp4(paths, destination, fps, codec, *, keyframe_interval=None):
             # The native muxer releases its file in its destructor.
             del muxer
     return destination
+
+
+def decode_rgb(path, indices, count, fps):
+    """Host copies of the selected frames, from a movie that must hold `count` frames at `fps`."""
+    gpu = GpuPacer()
+    import PyNvVideoCodec as nvc
+    # The copies below read a CPU pointer. Request host frames explicitly.
+    decoder = nvc.CreateSimpleDecoder(encSource=str(path), useDeviceMemory=False, outputColorType=nvc.OutputColorType.RGB)
+    metadata = decoder.get_stream_metadata()
+    if (metadata.num_frames, metadata.average_fps) != (count, fps):
+        raise RuntimeError("Decoded frame count or rate differs")
+    with gpu.batch():
+        frames = decoder.get_batch_frames_by_index(indices)
+    if len(frames) != len(indices):
+        raise RuntimeError("Could not decode every selected frame")
+    images = []
+    for frame in frames:
+        memory = (ctypes.c_uint8 * frame.framesize()).from_address(frame.GetPtrToPlane(0))
+        images.append(np.ndarray(frame.shape, dtype=np.uint8, buffer=memory, strides=frame.strides).copy())
+    return images

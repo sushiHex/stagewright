@@ -18,11 +18,8 @@
 const video=document.querySelector('video');
 const poses=JSON.parse(document.getElementById('poses').textContent);
 const out=Object.fromEntries(['profile','peak','trace','phase','range','travel','lift','angle'].map(id=>[id,document.getElementById(id)]));
-let shown=-1;
-function display(seconds){
- const i=Math.min(poses.length-1,Math.max(0,Math.floor(seconds*16+0.00001)));
- if(i===shown)return;
- shown=i;
+function display(frame){
+ const i=Math.min(poses.length-1,frame);
  const [travel,lift,angle,range]=poses[i];
  const phase=travel<.002?'Docked':i<32?'Extract':i<42?'Lift':range!==null?'Scan' : i<70?'Lower':'Reseat';
  const offsets=poses.slice(0,i+1).map(row=>row[4]).filter(value=>value!==null);

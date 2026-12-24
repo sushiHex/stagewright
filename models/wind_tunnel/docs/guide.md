@@ -363,7 +363,7 @@ tools/mesh_compute.py        Warp mesh kernels
 tools/texture_compute.py     Warp spectral noise and material-map kernels
 tools/image_io.py            nvImageCodec PNG/JPEG IO
 tools/image_compute.py       Warp image prefilter and downsample
-tools/video_io.py            PyNvVideoCodec NVENC encode and MP4 mux
+tools/video_io.py            PyNvVideoCodec NVENC encode, MP4 mux and decode
 tools/video_pixels.py        Warp RGB-to-NV12 conversion
 tools/build_media.py         fixed presentation output paths to models/wind_tunnel/media/
 tools/check_compute.py       numerical, sampling, codec and output-routing checks

@@ -18,6 +18,7 @@ from project_paths import ROOT
 from setup_viewer import RUNTIME
 
 os.environ.setdefault("OVRTX_SKIP_USD_CHECK", "1")
+RENDER_PENDING = "Render update pending. The last frame is retained."
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -72,8 +73,7 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
     renderer = ovrtx.Renderer()
     renderer.attach_ovstage(stage)
     waiting_scene, waiting_metadata = wrapper(ROOT / "viewer/empty.usda", session, 0, width, height)
-    ovstage.population.open_usd(stage, str(waiting_scene), ordinal=1, time=0.0)
-    rt.publish(stage, 1)
+    rt.populate(stage, waiting_scene)
     ovstream.initialize()
     server = ovstream.Server(ovstream.ServerType.WEBRTC)
     messenger = AppMessenger(server)
@@ -86,7 +86,7 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
     state = {"revisions": [], "selected_revision": None, "latest_revision": None,
              "playing": False, "seconds": 0.0, "start": 0.0, "end": 0.0,
              "run": {}, "error": None, "field": {"status": "unavailable"}}
-    views, rejected, available = {}, set(), {}
+    views, rejected, available, publication_error = {}, set(), {}, None
     desired, follow, candidate = None, True, None
     metadata, pending, operation = waiting_metadata, None, None
     ordinal, rendered, sent_state, polled = 1, None, 0.0, 0.0
@@ -152,7 +152,7 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
                 state["revisions"] = [{"revision": number, "scene": f"revisions/{path.name}"}
                                       for number, path in sorted(available.items())]
                 latest = None
-                publication_error = None
+                previous_error, publication_error = publication_error, None
                 try:
                     latest = revision(json.loads((publications / "current.json").read_text())["revision"])
                     if latest is None:
@@ -164,7 +164,7 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
                 state["latest_revision"] = latest
                 if follow:
                     desired = latest
-                if publication_error or (state["error"] or "").startswith("Publication not available:"):
+                if publication_error or state["error"] == previous_error:
                     state["error"] = publication_error
                 run = run_file or publications.parent / "run.json"
                 state["run"] = {}
@@ -221,8 +221,7 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
                     if not all(math.isfinite(value) for value in (start, end)) or end < start:
                         raise ValueError("revision replay bounds are invalid")
                     candidate_stage = ovstage.Stage(f"revision-{desired}")
-                    ovstage.population.open_usd(candidate_stage, str(scene), ordinal=1, time=start)
-                    rt.publish(candidate_stage, 1)
+                    rt.populate(candidate_stage, scene, start)
                 except Exception as error:
                     rejected.add(desired)
                     state["error"] = f"Revision {desired} failed: {error}"
@@ -322,10 +321,10 @@ def observe(publications, session, port=8765, width=960, height=540, run_file=No
                                 candidate = None
                                 previous_stage.destroy()
                             state.update(seconds=rendered)
-                            if state["error"] == "Render update pending. The last frame is retained.":
+                            if state["error"] == RENDER_PENDING:
                                 state["error"] = None
                 if operation is not None and now-queued_at > 30 and not stalled:
-                    state["error"] = "Render update pending. The last frame is retained."
+                    state["error"] = RENDER_PENDING
             if server.is_client_connected and now-sent_state > .1:
                 try:
                     messenger.send("state", state)
