@@ -401,8 +401,8 @@ def shell_band(y, a, off_lo, off_hi):
     and off_hi from the inner profile. Each edge follows the skin at its own station, so the band
     hugs the contraction's slope instead of cutting into it like a flat ring would."""
     na = CFG["nozzle"]["n_arc"]
-    rs = [ring(y - a, *nozzle_size(y - a), off_lo, na), ring(y - a, *nozzle_size(y - a), off_hi, na),
-          ring(y + a, *nozzle_size(y + a), off_hi, na), ring(y + a, *nozzle_size(y + a), off_lo, na)]
+    rs = [ring(s, *nozzle_size(s), off, na)
+          for s, off in ((y - a, off_lo), (y - a, off_hi), (y + a, off_hi), (y + a, off_lo))]
     k = len(rs[0])
     pts = np.vstack(rs)
     sides = [[i * k + j, i * k + j + 1, ((i + 1) % 4) * k + j + 1, ((i + 1) % 4) * k + j]
@@ -410,10 +410,7 @@ def shell_band(y, a, off_lo, off_hi):
     caps = []
     for c in ([0, k, 2 * k, 3 * k], [k - 1, 2 * k - 1, 3 * k - 1, 4 * k - 1]):
         caps.append(c if ml.newell(pts[c])[2] < 0 else c[::-1])  # both feet face the floor (-Z)
-    flipped = [f[::-1] for f in sides]
-    if ml.signed_volume(pts, flipped + caps) > ml.signed_volume(pts, sides + caps):
-        sides = flipped
-    return pts, sides + caps
+    return pts, ml.orient_closed(pts, sides) + caps  # the caps lie at z = 0 and add no volume
 
 
 def nozzle_long_seams():
@@ -545,17 +542,14 @@ def panel_grid(axis, plane, outward, u_rng, v_rng):
 
 
 def build_parts(tiles):
-    """Returns {group: {name: (MeshBuilder, material)}}."""
+    """Returns {group: {name: (Mesh, material)}}."""
     H, F = CFG["hall"], CFG["floor"]
     (x0, x1), (y0, y1), (z0, z1) = H["x"], H["y"], H["z"]
     wt = H["wall_t"]
     parts = {"Floor": {}, "Tunnel": {}, "Hall": {}}
 
-    def part(group, name, mat, *geoms, crease=35.0, tile=None, origin=(0.0, 0.0, 0.0)):
-        mb = ml.MeshBuilder()
-        for pts, faces in geoms:
-            mb.add(pts, faces, crease, tile=tile, origin=origin)
-        parts[group][name] = (mb, mat)
+    def part(group, name, mat, *geoms, **options):
+        parts[group][name] = (ml.Mesh(*geoms, **options), mat)
 
     # Floor: slab, test-section inset, turntable with seams, rolling road, centreline.
     part("Floor", "Slab", "HallFloor", ml.chamfered_box((x0, y0, -F["thick"]), (x1, y1, 0.0), F["chamfer"]),
@@ -636,8 +630,7 @@ def build_parts(tiles):
     part("Tunnel", "SettlingChamber", "SettlingDark",
          ml.chamfered_box((-chw, n["inlet_y"] - 10.0, 0.0), (chw, y1, ch), 4.0))
     hpts, hfaces, huv = honeycomb_mesh(tiles["honeycomb"])
-    mb = ml.MeshBuilder().add(hpts, hfaces, uv=huv)
-    parts["Tunnel"]["Honeycomb"] = (mb, "Honeycomb")
+    part("Tunnel", "Honeycomb", "Honeycomb", (hpts, hfaces), uv=huv)
     part("Tunnel", "HoneycombFrame", "ShellTrim", *honeycomb_frame(), crease=40.0)
     part("Tunnel", "Collector", "Shell", collector_mesh(), crease=40.0)
     cc = CFG["collector"]
@@ -719,19 +712,15 @@ def build_parts(tiles):
         return (ml.chamfered_box((x - w / 2 - e, y - l / 2 - e, za), (x + w / 2 + e, y + l / 2 + e, zb), 1.0),
                 ml.chamfered_box((x - w / 2, y - l / 2, za - 0.6), (x + w / 2, y + l / 2, za + 0.2), 0.2))
 
-    housing, diff = {"EmitPool": [], "EmitHall": []}, {"EmitPool": [], "EmitHall": []}
+    fixtures = {"Pool": [], "Hall": []}
     for x, y, pool in light_grid():
-        k = "EmitPool" if pool else "EmitHall"
-        box, diffuser = fixture(x, y, L["w"], L["l"])
-        housing[k].append(box)
-        diff[k].append(diffuser)
-    box, diffuser = fixture(0.0, CFG["turntable"]["cy"], L["key"]["w"], L["key"]["l"])
-    housing["EmitPool"].append(box)
-    part("Hall", "LightDiffuserKey", "EmitKey", diffuser)
-    part("Hall", "LightHousings", "Steel", *(housing["EmitPool"] + housing["EmitHall"]))
-    for k, name in (("EmitPool", "LightDiffusersPool"), ("EmitHall", "LightDiffusersHall")):
-        if diff[k]:
-            part("Hall", name, k, *diff[k])
+        fixtures["Pool" if pool else "Hall"].append(fixture(x, y, L["w"], L["l"]))
+    key = fixture(0.0, CFG["turntable"]["cy"], L["key"]["w"], L["key"]["l"])
+    part("Hall", "LightDiffuserKey", "EmitKey", key[1])
+    part("Hall", "LightHousings", "Steel", *(box for box, _ in (*fixtures["Pool"], key, *fixtures["Hall"])))
+    for name, group in fixtures.items():
+        if group:
+            part("Hall", f"LightDiffusers{name}", f"Emit{name}", *(diffuser for _, diffuser in group))
     S = CFG["strips"]
     strips = []
     for s in (-1, 1):
@@ -768,14 +757,14 @@ def save_stage(stage, path, comment):
         raise RuntimeError(f"NaN authored in {path}")
 
 
-def write_mesh(parent, name, mb, material):
-    """Author a MeshBuilder as a polygon mesh with face-varying normals (and UVs when tiled), its
-    exact extent and the material bound."""
+def write_mesh(parent, name, source, material):
+    """Author a meshlib Mesh as a polygon mesh with face-varying normals (and UVs when tiled) and
+    the material bound."""
     import usdex.core as ux
-    from pxr import Gf, UsdGeom, Vt
+    from pxr import UsdGeom, Vt
 
-    counts, idx, pts, nval, nidx = mb.arrays()
-    st = mb.st()
+    counts, idx, pts, nval, nidx = source.arrays()
+    st = source.st()
     uvs = None if st is None else ux.Vec2fPrimvarData(
         UsdGeom.Tokens.faceVarying, Vt.Vec2fArray.FromNumpy(st[0]), Vt.IntArray.FromNumpy(st[1]))
     mesh = ux.definePolyMesh(
@@ -786,8 +775,6 @@ def write_mesh(parent, name, mb, material):
         uvs=uvs)
     if not mesh:
         raise RuntimeError(f"definePolyMesh failed for {parent.GetPath()}/{name}")
-    lo, hi = mb.extent()
-    mesh.GetExtentAttr().Set(Vt.Vec3fArray([Gf.Vec3f(*lo.tolist()), Gf.Vec3f(*hi.tolist())]))
     ux.bindMaterial(mesh.GetPrim(), material)
 
 
@@ -826,8 +813,8 @@ def build(destination=MODEL):
     geo = ux.defineXform(root, "Geometry").GetPrim()
     for group, items in build_parts(tiles).items():
         gprim = ux.defineXform(geo, ux.getValidChildName(geo, group)).GetPrim()
-        for name, (mb, mat) in items.items():
-            write_mesh(gprim, name, mb, mats[mat])
+        for name, (mesh, mat) in items.items():
+            write_mesh(gprim, name, mesh, mats[mat])
 
     tunnel = stage.GetPrimAtPath("/Environment/Geometry/Tunnel")
     housings = ux.defineXform(tunnel, "Housings").GetPrim()
@@ -844,7 +831,7 @@ def build(destination=MODEL):
             ):
                 assembly = ux.defineXform(housings, name).GetPrim()
                 for part_name, mat, geom in housing_parts(profile, layout, base, lod):
-                    write_mesh(assembly, part_name, ml.MeshBuilder().add(*geom), mats[mat])
+                    write_mesh(assembly, part_name, ml.Mesh(geom), mats[mat])
     variants.SetVariantSelection("final")
 
     L = CFG["lights"]

@@ -40,11 +40,8 @@ def clearance(lo, hi, a, b, slab_axis, slab, axes, exclude=None):
 
 def geometry(stage, paths):
     def local_extent(prim):
-        g = UsdGeom.Boundable(prim)
-        extent = g.GetExtentAttr().Get()
-        if extent is None or len(extent) != 2:
-            extent = UsdGeom.Boundable.ComputeExtentFromPlugins(g, Usd.TimeCode.Default())
-        if extent is None or len(extent) != 2:
+        extent = UsdGeom.Boundable(prim).ComputeExtent(Usd.TimeCode.Default())
+        if extent is None:
             raise RuntimeError(f"No geometric extent: {prim.GetPath()}")
         return extent
 
@@ -160,8 +157,12 @@ def assess(result, out, design, control=False):
     initial = spatial(np.array(init_p), np.array(init_r))
     rows = []
     # Full recorded trace: every sample, not an interpolation or ideal kinematic trajectory.
+    seen = {}   # bodies at rest cycle through a few exact poses
     for i, t in enumerate(seconds):
-        row = spatial(positions[i], rots[i])
+        pose = poses[i].tobytes()
+        if pose not in seen:
+            seen[pose] = spatial(positions[i], rots[i])
+        row = dict(seen[pose])
         row.update(seconds=float(t), deck_tilt_deg=float(tilt[i]),
                    deck_patch_min_z_m=float(patch_world[i, :, 2].min()),
                    deck_patch_max_z_m=float(patch_world[i, :, 2].max()),
@@ -188,6 +189,7 @@ def assess(result, out, design, control=False):
         "deck_stationary_hold": maximum("deck_corner_travel_from_hold_start_m") <= c["max_deck_hold_corner_travel_m"],
     }
     # Attribution at the final recorded sample, using conservative boxes.
+    spatial(positions[-1], rots[-1])   # leaves lo and hi at that sample
     obstruct = (hi[:, 2] > c["court_z_m"][0]) & (lo[:, 2] < c["court_z_m"][1])
     obstructions = []
     for n, a, b in zip(names[obstruct], lo[obstruct], hi[obstruct]):

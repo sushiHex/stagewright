@@ -2,7 +2,9 @@
 import math
 
 import numpy as np
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, Work
+
+Work.SetConcurrencyLimit(1)   # these builds make many small edits; USD's worker threads only spin between them
 
 COLORS = {
     "concrete": ((0.43, 0.48, 0.52), 0.9, 0.0),

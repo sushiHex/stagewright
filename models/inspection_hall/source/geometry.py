@@ -68,7 +68,6 @@ def mesh(stage, path, points, faces, mat):
                               Vt.IntArray([i for f in faces for i in f]),
                               Vt.Vec3fArray([Gf.Vec3f(*p) for p in points])).GetPrim()
     UsdGeom.Mesh(prim).CreateDoubleSidedAttr(True)
-    UsdGeom.Mesh(prim).CreateSubdivisionSchemeAttr("none")
     return finish(stage, prim, mat)
 
 

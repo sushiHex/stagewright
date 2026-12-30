@@ -4,10 +4,12 @@ import itertools
 import json
 
 import numpy as np
-from pxr import Gf, Usd, UsdGeom
+from pxr import Gf, Usd, UsdGeom, Work
 
 from file_digest import file_sha256
 from recording import read_samples, unit_quaternions
+
+Work.SetConcurrencyLimit(1)   # each small bound query would wake every USD worker thread
 
 
 def load_recording(directory):

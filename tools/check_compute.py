@@ -35,9 +35,9 @@ def check_spectrum():
 def check_mesh():
     points = np.array([[-1., -2., 0.], [1., -2., 0.], [1., 2., 0.], [-1., 2., 0.]])
     faces = [[0, 1, 2, 3]]
-    np.testing.assert_allclose(mesh.creased_normals(points, faces, 35), [[0., 0., 1.]] * 4)
-    np.testing.assert_allclose(mesh.box_uv(points, faces, (2., 4.)),
-                               [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]])
+    plate = mesh.Mesh((points, faces), tile=(2., 4.))
+    np.testing.assert_allclose(plate.normals, [[0., 0., 1.]] * 4)
+    np.testing.assert_allclose(plate.uv, [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]])
     # A bent path checks interpolation, margins and nonuniform segment lengths.
     path = [[0., 0., 0.], [0., 3., 0.], [4., 3., 0.]]
     np.testing.assert_allclose(mesh.resample(path, 2., .5),
@@ -53,7 +53,7 @@ def check_mesh():
     np.testing.assert_allclose(p[4:] - p[:4], [[0., 3., 0.]] * 4)
     assert mesh.signed_volume(p, f) > 0
     # Degenerate faces must produce finite corner normals.
-    assert np.isfinite(mesh.creased_normals([[0., 0., 0.]] * 3, [[0, 1, 2]], 35)).all()
+    assert np.isfinite(mesh.Mesh(([[0., 0., 0.]] * 3, [[0, 1, 2]])).normals).all()
 
 
 def check_sampling():
