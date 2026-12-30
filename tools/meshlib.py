@@ -2,8 +2,10 @@
 #
 # Every builder returns (points, faces): points is an (N, 3) float array, faces is a list of
 # vertex-index lists wound counter-clockwise seen from outside (USD rightHanded orientation).
-# MeshBuilder merges parts and computes creased face-varying normals, so flat faces stay flat
+# Mesh merges parts and computes creased face-varying normals, so flat faces stay flat
 # and curved strips stay smooth without hand-authored smoothing groups.
+import itertools
+
 import numpy as np
 
 import mesh_compute as compute
@@ -19,80 +21,57 @@ def newell(p):
     ])
 
 
-def order_convex_face(points, ids, outward):
-    """Order the vertex ids of a planar convex face CCW about the outward direction."""
-    P = points[ids]
-    c = P.mean(axis=0)
-    n = np.asarray(outward, float)
-    n = n / np.linalg.norm(n)
-    a = np.array([1.0, 0, 0]) if abs(n[0]) < 0.9 else np.array([0, 1.0, 0])
-    u = np.cross(n, a)
-    u /= np.linalg.norm(u)
-    v = np.cross(n, u)
-    d = P - c
-    ang = np.arctan2(d @ v, d @ u)
-    out = [ids[i] for i in np.argsort(ang)]
-    if newell(points[out]) @ n < 0:
-        out.reverse()
-    return out
+def _indexed(rows, decimals):
+    """Rounded float32 rows as (unique rows, index of each input row)."""
+    values, index = np.unique(np.round(rows, decimals).astype(np.float32), axis=0, return_inverse=True)
+    return values, index.reshape(-1).astype(np.int32)
 
 
-def creased_normals(points, faces, crease_deg):
-    """Face-varying normals: each corner averages the area-weighted normals of the faces
-    around its vertex whose normals lie within crease_deg of this face's normal."""
-    return compute.corners(points, faces, crease_deg=crease_deg)[0]
+class Mesh:
+    """Separate (points, faces) parts as one mesh, with creased face-varying normals and, given a
+    texture tile or explicit uv, face-varying UVs."""
 
-
-def box_uv(points, faces, tile, origin=(0.0, 0.0, 0.0)):
-    """Face-varying texture coordinates by box projection: each face is projected along its
-    dominant normal axis, in world units divided by tile (cm per texture repeat; a scalar or a
-    (u, v) pair). Texel density is therefore constant across parts and meshes."""
-    return compute.corners(points, faces, tile=tile, origin=origin)[1]
-
-
-class MeshBuilder:
-    """Accumulates parts into one mesh with creased face-varying normals and, when any part is
-    given a texture tile, face-varying box-projected UVs (parts without one get zeros)."""
-
-    def __init__(self):
-        self.points, self.counts, self.indices, self.normals, self.uvs = [], [], [], [], []
-        self._n = 0
-        self._has_uv = False
-
-    def add(self, points, faces, crease_deg=35.0, tile=None, uv=None, origin=(0.0, 0.0, 0.0)):
-        points = np.asarray(points, float)
-        normals, generated_uv = compute.corners(points, faces, crease_deg, tile if uv is None else None, origin)
-        self.normals.append(normals)
-        if uv is None:
-            uv = generated_uv
-        corners = sum(len(f) for f in faces)
-        self.uvs.append(np.zeros((corners, 2)) if uv is None else np.asarray(uv, float))
-        self._has_uv |= uv is not None
-        for f in faces:
-            self.counts.append(len(f))
-            self.indices.extend(int(i) + self._n for i in f)
-        self.points.append(points)
-        self._n += len(points)
-        return self
+    def __init__(self, *parts, crease=35.0, tile=None, uv=None, origin=(0.0, 0.0, 0.0)):
+        counts, indices, start = [], [], 0
+        for points, faces in parts:
+            counts += map(len, faces)
+            indices += [i + start for face in faces for i in face]
+            start += len(points)
+        self.points = np.vstack([points for points, _ in parts])
+        self.counts, self.indices = np.array(counts, np.int32), np.array(indices, np.int32)
+        self.normals, projected = compute.corners(self.points, self.counts, self.indices, crease, tile, origin)
+        self.uv = projected if uv is None else uv
 
     def st(self):
-        """Face-varying UVs as (values, indices), or None when no part asked for them."""
-        if not self._has_uv:
-            return None
-        uv = np.round(np.vstack(self.uvs), 6).astype(np.float32)
-        values, idx = np.unique(uv, axis=0, return_inverse=True)
-        return values, idx.reshape(-1).astype(np.int32)
+        """Face-varying UVs as (values, indices), or None without UVs."""
+        return None if self.uv is None else _indexed(self.uv, 6)
 
     def arrays(self):
         """counts, indices, points, normal values, normal indices (face-varying, indexed)."""
-        nrm = np.round(np.vstack(self.normals), 5).astype(np.float32)
-        values, nidx = np.unique(nrm, axis=0, return_inverse=True)
-        return (np.array(self.counts, dtype=np.int32), np.array(self.indices, dtype=np.int32),
-                np.vstack(self.points).astype(np.float32), values, nidx.reshape(-1).astype(np.int32))
+        return self.counts, self.indices, self.points.astype(np.float32), *_indexed(self.normals, 5)
 
-    def extent(self):
-        P = np.vstack(self.points)
-        return P.min(axis=0), P.max(axis=0)
+
+def order_faces(points, ids, centre):
+    """Order the vertices of planar convex faces, ids (faces, k), CCW seen from outside a solid
+    around centre."""
+    corners = points[ids]
+    middle = corners.mean(axis=1)
+    n = middle - centre
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    u = np.cross(n, np.where(np.abs(n[:, :1]) < 0.9, (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+    u /= np.linalg.norm(u, axis=1, keepdims=True)
+    v = np.cross(n, u)
+    d = corners - middle[:, None]
+    angle = np.arctan2((d * v[:, None]).sum(axis=2), (d * u[:, None]).sum(axis=2))
+    return np.take_along_axis(ids, np.argsort(angle, axis=1), axis=1).tolist()
+
+
+# A chamfered box has three vertices per corner: vertex 3 * s + k reaches full size along axis k.
+_SIGNS = np.array(list(itertools.product((-1, 1), repeat=3)))
+_BOX_SIDES = [[3 * s + k for s in range(8) if _SIGNS[s, k] == sign] for k in range(3) for sign in (-1, 1)]
+_BOX_EDGES = [[3 * s + axis for s in range(8) if (_SIGNS[s, k], _SIGNS[s, j]) == signs for axis in (k, j)]
+              for k, j in ((0, 1), (0, 2), (1, 2)) for signs in itertools.product((-1, 1), repeat=2)]
+_BOX_FACES = np.array(_BOX_SIDES + _BOX_EDGES), np.arange(24).reshape(8, 3)
 
 
 def chamfered_box(lo, hi, c):
@@ -100,27 +79,8 @@ def chamfered_box(lo, hi, c):
     lo, hi = np.asarray(lo, float), np.asarray(hi, float)
     m, h = (lo + hi) / 2, (hi - lo) / 2
     c = min(c, 0.45 * float(h.min()))
-    signs = [(sx, sy, sz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
-    pts, key = [], {}
-    for s in signs:
-        for k in range(3):
-            p = [m[j] + s[j] * (h[j] - (0 if j == k else c)) for j in range(3)]
-            key[(s, k)] = len(pts)
-            pts.append(p)
-    pts = np.array(pts)
-    groups = []
-    for k in range(3):  # main faces
-        for sg in (-1, 1):
-            groups.append([key[(s, k)] for s in signs if s[k] == sg])
-    for k in range(3):  # edge chamfers
-        for j in range(k + 1, 3):
-            for sk in (-1, 1):
-                for sj in (-1, 1):
-                    groups.append([key[(s, a)] for s in signs if s[k] == sk and s[j] == sj for a in (k, j)])
-    for s in signs:  # corner triangles
-        groups.append([key[(s, 0)], key[(s, 1)], key[(s, 2)]])
-    faces = [order_convex_face(pts, g, pts[g].mean(axis=0) - m) for g in groups]
-    return pts, faces
+    pts = (m + _SIGNS[:, None] * (h - c * (1 - np.eye(3)))).reshape(-1, 3)
+    return pts, [face for ids in _BOX_FACES for face in order_faces(pts, ids, m)]
 
 
 def u_profile(half_w, height, radius, n_arc):

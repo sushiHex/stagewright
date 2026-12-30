@@ -1,5 +1,4 @@
 """Warp kernels for mesh points, topology, corner normals and UVs."""
-import itertools
 import math
 
 import numpy as np
@@ -76,38 +75,40 @@ def _offsets(counts):
     return np.concatenate(([0], np.cumsum(counts))).astype(np.int32)
 
 
-def corners(points, faces, crease_deg=None, tile=None, origin=(0., 0., 0.)):
-    counts = np.fromiter(map(len, faces), np.int32, len(faces))
-    ids = np.fromiter(itertools.chain.from_iterable(faces), np.int32, int(counts.sum()))
-    cf = np.repeat(np.arange(len(faces), dtype=np.int32), counts)
+def corners(points, counts, ids, crease_deg, tile=None, origin=(0., 0., 0.)):
+    """Face-varying normals, and UVs when a texture tile is given (otherwise None).
+
+    Each corner normal averages the area-weighted normals of the faces around its vertex whose
+    normals lie within crease_deg of this face's normal. UVs are a box projection: each face is
+    projected along its dominant normal axis, in world units divided by tile (cm per texture
+    repeat; a scalar or a (u, v) pair), so texel density is constant across parts and meshes."""
+    faces = len(counts)
+    cf = np.repeat(np.arange(faces, dtype=np.int32), counts)
     offsets = _offsets(counts)
     p = vectors(points)
     index = wp.array(ids, dtype=int, device=DEVICE)
     corner_faces = wp.array(cf, dtype=int, device=DEVICE)
     fo = wp.array(offsets, dtype=int, device=DEVICE)
-    fn = wp.empty(len(faces), dtype=wp.vec3d, device=DEVICE)
-    wp.launch(_face_normals, len(faces), inputs=[p, fo, index, wp.vec3d(), fn], device=DEVICE)
-    normals, uv = None, None
-    if crease_deg is not None:
-        # Faces around each vertex, in face order: a stable sort of the corners by vertex.
-        ino = wp.array(_offsets(np.bincount(ids, minlength=len(points))), dtype=int, device=DEVICE)
-        ini = wp.array(cf[np.argsort(ids, kind="stable")], dtype=int, device=DEVICE)
-        result = wp.empty(len(ids), dtype=wp.vec3d, device=DEVICE)
-        wp.launch(_corner_normals, len(ids), inputs=[fn, index, corner_faces, ino, ini,
-                  math.cos(math.radians(crease_deg)), result], device=DEVICE)
-        normals = result.numpy()
-    if tile is not None:
-        # Match the original projection's origin-relative Newell calculation, including
-        # dominant-axis ties on chamfers whose components are equal within rounding.
-        if any(origin):
-            fn = wp.empty_like(fn)
-            wp.launch(_face_normals, len(faces), inputs=[p, fo, index, wp.vec3d(*origin), fn], device=DEVICE)
-        pair = (tile, tile) if np.isscalar(tile) else tile
-        result = wp.empty(len(ids), dtype=wp.vec2d, device=DEVICE)
-        wp.launch(_uv, len(ids), inputs=[p, index, corner_faces, fn, wp.vec2d(*pair),
-                                        wp.vec3d(*origin), result], device=DEVICE)
-        uv = result.numpy()
-    return normals, uv
+    fn = wp.empty(faces, dtype=wp.vec3d, device=DEVICE)
+    wp.launch(_face_normals, faces, inputs=[p, fo, index, wp.vec3d(), fn], device=DEVICE)
+    # Faces around each vertex, in face order: a stable sort of the corners by vertex.
+    ino = wp.array(_offsets(np.bincount(ids, minlength=len(points))), dtype=int, device=DEVICE)
+    ini = wp.array(cf[np.argsort(ids, kind="stable")], dtype=int, device=DEVICE)
+    normals = wp.empty(len(ids), dtype=wp.vec3d, device=DEVICE)
+    wp.launch(_corner_normals, len(ids), inputs=[fn, index, corner_faces, ino, ini,
+              math.cos(math.radians(crease_deg)), normals], device=DEVICE)
+    if tile is None:
+        return normals.numpy(), None
+    # Match the original projection's origin-relative Newell calculation, including
+    # dominant-axis ties on chamfers whose components are equal within rounding.
+    if any(origin):
+        fn = wp.empty_like(fn)
+        wp.launch(_face_normals, faces, inputs=[p, fo, index, wp.vec3d(*origin), fn], device=DEVICE)
+    pair = (tile, tile) if np.isscalar(tile) else tile
+    uv = wp.empty(len(ids), dtype=wp.vec2d, device=DEVICE)
+    wp.launch(_uv, len(ids), inputs=[p, index, corner_faces, fn, wp.vec2d(*pair),
+                                    wp.vec3d(*origin), uv], device=DEVICE)
+    return normals.numpy(), uv.numpy()
 
 
 @wp.kernel

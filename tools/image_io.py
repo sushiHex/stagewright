@@ -74,7 +74,7 @@ class ImageCodec:
             self._encoder = nvimgcodec.Encoder()
         with replacement(path) as candidate:
             result = self._encoder.write(str(candidate), rgb, params=params)
-            if result is None or candidate.stat().st_size == 0:
+            if result is None:
                 raise RuntimeError(f"Could not encode {path}")
 
 

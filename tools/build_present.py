@@ -269,12 +269,10 @@ def build(mode="reference", asset_path=None, destination=MODEL, lod="final"):
     props = ux.defineXform(world, "Props").GetPrim()
     ahmed = ux.defineXform(props, "AhmedBody").GetPrim()
     place(ahmed, (CAR_X, CAR_Y, 0), scale=(AHMED_SCALE,) * 3)
-    write_mesh(ahmed, "Body", ml.MeshBuilder().add(*ahmed_mesh(), crease_deg=20.0), m_body)
+    write_mesh(ahmed, "Body", ml.Mesh(ahmed_mesh(), crease=20.0), m_body)
     a = AHMED
-    pb = ml.MeshBuilder()
-    for x in (a["nose_r"], slant_start()):  # nose block joint, interchangeable slant insert joint
-        pb.add(*parting_line(x), crease_deg=40.0)
-    write_mesh(ahmed, "PartingLines", pb, m_parting)
+    joints = a["nose_r"], slant_start()  # nose block, interchangeable slant insert
+    write_mesh(ahmed, "PartingLines", ml.Mesh(*map(parting_line, joints), crease=40.0), m_parting)
     # Model units are cm at true scale under the x AHMED_SCALE transform. The plates sit on the
     # turntable top (world Z 0.10); each stilt runs from its plate 1 cm into the body.
     z0 = (ENV["turntable"]["top"] + 0.02) / AHMED_SCALE

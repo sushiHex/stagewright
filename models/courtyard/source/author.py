@@ -42,12 +42,9 @@ def hinge(stage, name, body0, body1, p0, p1, limits=None):
     joint.CreateLocalRot1Attr(Gf.Quatf(1))
     joint.CreateCollisionEnabledAttr(False)
     joint.CreateJointEnabledAttr(True)
-    if limits:
-        joint.CreateLowerLimitAttr(limits[0])
-        joint.CreateUpperLimitAttr(limits[1])
-    else:
-        joint.CreateLowerLimitAttr(-float("inf"))
-        joint.CreateUpperLimitAttr(float("inf"))
+    lower, upper = limits or (-float("inf"), float("inf"))
+    joint.CreateLowerLimitAttr(lower)
+    joint.CreateUpperLimitAttr(upper)
     return joint
 
 

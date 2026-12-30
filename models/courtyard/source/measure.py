@@ -86,10 +86,10 @@ def measure(directory, output):
         for path, pose, r in zip(paths, sample, frame):
             corners=groups[path]@r.T+pose[:3]
             parts.append(rectangles(corners))
-            angles[path.rsplit("/",1)[-1]]=float(np.degrees(np.arctan2(r[2,1],r[1,1])))
+            angles[path.rsplit("/",1)[-1]+"_angle_deg"]=float(np.degrees(np.arctan2(r[2,1],r[1,1])))
         lower, upper = zip(*parts)
         covered = rectangle_union(np.concatenate(lower), np.concatenate(upper))
-        rows.append({"seconds":float(second),"open_area_lower_bound_m2":max(0.0,area-covered),"open_fraction_lower_bound":max(0.0,1-covered/area),**{name+"_angle_deg":value for name,value in angles.items()}})
+        rows.append({"seconds":float(second),"open_area_lower_bound_m2":max(0.0,area-covered),"open_fraction_lower_bound":max(0.0,1-covered/area),**angles})
     fraction=np.array([row["open_fraction_lower_bound"] for row in rows])
     final_mask=seconds>=seconds[-1]-CONDITION["final_hold_seconds"]-1e-8
     passing=fraction>=CONDITION["minimum_open_fraction"]
